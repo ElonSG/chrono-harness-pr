@@ -239,6 +239,18 @@ fn pending() -> Value {
 }
 
 #[cfg(not(verus_keep_ghost))]
+const CONTEXT_NODES: &str = "/data/repository/object/statusCheckRollup/contexts/nodes";
+
+#[cfg(not(verus_keep_ghost))]
+fn empty_latest() -> Value {
+    let mut value = snapshot();
+    let latest = &mut value.pointer_mut(CONTEXT_NODES).unwrap()[0]["checkSuite"]["checkRuns"];
+    latest["nodes"] = json!([]);
+    latest["totalCount"] = json!(0);
+    value
+}
+
+#[cfg(not(verus_keep_ghost))]
 struct Host {
     root: TempDir,
 }
@@ -334,6 +346,28 @@ impl Host {
     fn status(&self) -> (i32, Value) {
         self.run(&["pr-status", "--pr", "42", "--head-sha", HEAD])
     }
+    fn receipt(&self, args: &[&str], hold: bool, events: &[Value]) -> (i32, String) {
+        use std::process::Stdio;
+        let mut child = Command::new(env!("CARGO_BIN_EXE_chrono-pr"))
+            .args(args)
+            .arg("--host-root")
+            .arg(self.root.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        for event in events {
+            writeln!(input, "{event}").unwrap();
+        }
+        let _keep = hold.then_some(input);
+        let output = child.wait_with_output().unwrap();
+        (
+            output.status.code().unwrap(),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    }
     fn calls(&self) -> Vec<Value> {
         fs::read_to_string(self.root.path().join("calls.jsonl"))
             .unwrap_or_default()
@@ -394,10 +428,8 @@ fn receipt_case(
     hold: bool,
     events: &[Value],
 ) -> (i32, String) {
-    use std::process::Stdio;
-    let host = Host::new(steps);
-    let mut child = Command::new(env!("CARGO_BIN_EXE_chrono-pr"))
-        .args([
+    Host::new(steps).receipt(
+        &[
             "pr-watch",
             mode,
             "--base",
@@ -410,23 +442,207 @@ fn receipt_case(
             expected,
             "--timeout-seconds",
             if hold { "1" } else { "5" },
-        ])
-        .arg("--host-root")
-        .arg(host.root.path())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = child.stdin.take().unwrap();
-    for event in events {
-        writeln!(input, "{event}").unwrap();
-    }
-    let _keep = hold.then_some(input);
-    let output = child.wait_with_output().unwrap();
-    (
-        output.status.code().unwrap(),
-        String::from_utf8(output.stdout).unwrap(),
+        ],
+        hold,
+        events,
     )
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn empty_latest_waits_for_exact_head_readbacks() {
+    let name = "chrono / collection";
+    let mut matching = completed_event();
+    matching["workflow_run"]["pull_requests"] = json!([]);
+    matching["workflow_run"]["check_suite_id"] = json!(200);
+    let mut unrelated = matching.clone();
+    unrelated["workflow_run"]["check_suite_id"] = json!(201);
+    let mut next = matching.clone();
+    next["workflow_run"]["id"] = json!(858);
+    let events = [unrelated, matching, next];
+    let args = [
+        "pr-watch",
+        "--protected-receipt",
+        "--pr",
+        "42",
+        "--head-sha",
+        HEAD,
+    ];
+    for (conclusion, code, outcome) in [
+        ("SUCCESS", 0, "green".to_owned()),
+        ("FAILURE", 1, format!("red check={name} state=FAILURE")),
+        ("CANCELLED", 1, format!("red check={name} state=CANCELLED")),
+    ] {
+        let mut terminal = snapshot();
+        terminal.pointer_mut(CONTEXT_NODES).unwrap()[0]["conclusion"] = json!(conclusion);
+        let mut steps = vec![
+            branch_protection(&[name]),
+            api(empty_latest()),
+            api(empty_latest()),
+            api(terminal),
+        ];
+        if code == 0 {
+            steps.push(branch_protection(&[name]));
+        }
+        let host = Host::new(steps);
+        assert_eq!(
+            host.receipt(&args, false, &events),
+            (
+                code,
+                format!("PR_WATCH_RESULT pr=42 outcome={outcome} head_sha={HEAD}\n")
+            )
+        );
+        let calls = host.calls();
+        assert_eq!(calls.len(), if code == 0 { 5 } else { 4 });
+        for call in &calls[1..4] {
+            let args = call["args"].as_array().unwrap();
+            assert_eq!(args[1], "graphql");
+            assert!(args.contains(&json!("number=42")));
+            assert!(args.contains(&json!(format!("head={HEAD}"))));
+        }
+    }
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn empty_latest_uses_the_native_notification_deadline_and_closed_input() {
+    use std::time::{Duration, Instant};
+    let name = "chrono / collection";
+    let mut incomplete = empty_latest();
+    let contexts = incomplete
+        .pointer_mut(CONTEXT_NODES)
+        .unwrap()
+        .as_array_mut()
+        .unwrap();
+    contexts.push(json!({
+        "__typename":"StatusContext", "context":name, "state":"SUCCESS", "commit":{"oid":HEAD}
+    }));
+    for (hold, code, outcome) in [
+        (true, 124, "timeout pending=0 missing=1"),
+        (false, 69, "query-unavailable step=snapshot attempts=1"),
+    ] {
+        let host = Host::new(vec![branch_protection(&[name]), api(incomplete.clone())]);
+        let start = Instant::now();
+        assert_eq!(
+            host.receipt(
+                &[
+                    "pr-watch",
+                    "--protected-receipt",
+                    "--pr",
+                    "42",
+                    "--head-sha",
+                    HEAD,
+                    "--timeout-seconds",
+                    "1"
+                ],
+                hold,
+                &[],
+            ),
+            (
+                code,
+                format!("PR_WATCH_RESULT pr=42 outcome={outcome} head_sha={HEAD}\n")
+            )
+        );
+        if hold {
+            assert!(start.elapsed() >= Duration::from_secs(1));
+        }
+        assert_eq!(host.calls().len(), 2);
+    }
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn empty_latest_does_not_allow_invalid_readbacks() {
+    let name = "chrono / collection";
+    let mut malformed = Vec::new();
+    for (field, bad) in [
+        ("/databaseId", json!(0)),
+        ("/name", json!("")),
+        ("/conclusion", json!("UNKNOWN")),
+        ("/checkSuite/databaseId", json!(0)),
+        ("/checkSuite/commit/oid", json!(OTHER)),
+        ("/checkSuite/checkRuns/nodes", Value::Null),
+        ("/checkSuite/checkRuns/totalCount", json!(1)),
+        ("/checkSuite/checkRuns/pageInfo/hasNextPage", json!(true)),
+    ] {
+        let mut invalid = empty_latest();
+        *invalid
+            .pointer_mut(&format!("{CONTEXT_NODES}/0{field}"))
+            .unwrap() = bad;
+        malformed.push(invalid);
+    }
+    let mut inconsistent = empty_latest();
+    let nodes = inconsistent
+        .pointer_mut(CONTEXT_NODES)
+        .unwrap()
+        .as_array_mut()
+        .unwrap();
+    let mut other = nodes[0].clone();
+    other["databaseId"] = json!(101);
+    other["checkSuite"]["checkRuns"]["nodes"] = json!([{"databaseId":101}]);
+    other["checkSuite"]["checkRuns"]["totalCount"] = json!(1);
+    nodes.push(other);
+    malformed.push(inconsistent);
+
+    let mut wrong_commit = empty_latest();
+    wrong_commit["data"]["repository"]["object"]["oid"] = json!(OTHER);
+    malformed.push(wrong_commit);
+    let mut mismatched = empty_latest();
+    mismatched["data"]["repository"]["pullRequest"]["headRefOid"] = json!(OTHER);
+    malformed.push(mismatched);
+    let failures = [
+        json!({"prefix":["api","graphql"],"exit":4,"stderr":"HTTP 403"}),
+        json!({"prefix":["api","graphql"],"signal":"TERM","stderr":"transport"}),
+        json!({"prefix":["api","graphql"],"stdout":"{broken"}),
+    ];
+    for failure in malformed.into_iter().map(api).chain(failures) {
+        let host = Host::new(vec![
+            branch_protection(&[name]),
+            api(empty_latest()),
+            failure,
+        ]);
+        // Holding stdin open distinguishes an invalid readback from a pending one.
+        assert_eq!(
+            host.receipt(
+                &[
+                    "pr-watch",
+                    "--protected-receipt",
+                    "--pr",
+                    "42",
+                    "--head-sha",
+                    HEAD,
+                    "--timeout-seconds",
+                    "2"
+                ],
+                true,
+                &[completed_event()],
+            ),
+            (
+                69,
+                format!(
+                    "PR_WATCH_RESULT pr=42 outcome=query-unavailable step=snapshot attempts=1 head_sha={HEAD}\n"
+                )
+            )
+        );
+        assert_eq!(host.calls().len(), 3);
+    }
+    let mut stale = empty_latest();
+    let pr = &mut stale["data"]["repository"]["pullRequest"];
+    pr["headRefOid"] = json!(OTHER);
+    pr["headRef"]["target"]["oid"] = json!(OTHER);
+    assert_eq!(
+        receipt_case(
+            "--protected-receipt",
+            vec![branch_protection(&[name]), api(empty_latest()), api(stale)],
+            HEAD,
+            false,
+            &[completed_event()]
+        ),
+        (
+            4,
+            format!("PR_WATCH_RESULT pr=42 outcome=stale observed_head={OTHER} head_sha={HEAD}\n")
+        )
+    );
 }
 
 #[test]
@@ -1457,6 +1673,72 @@ fn open_args() -> Vec<&'static str> {
         "--body-file",
         "body.md",
     ]
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn empty_latest_is_pending_only_in_protected_watch_paths() {
+    let name = "chrono / collection";
+    let create =
+        json!({"prefix":["pr","create"],"stdout":"https://github.com/example/host/pull/42\n"});
+    let open_steps = || {
+        vec![
+            resolve(),
+            list(json!([])),
+            create.clone(),
+            api(empty_latest()),
+        ]
+    };
+    let mut args = open_args();
+    args.push("--watch-receipt");
+    let mut steps = open_steps();
+    steps.extend([
+        branch_protection(&[name]),
+        api(empty_latest()),
+        api(snapshot()),
+        branch_protection(&[name]),
+    ]);
+    let host = Host::new(steps);
+    assert_eq!(
+        host.receipt(&args, false, &[completed_event()]),
+        (
+            0,
+            format!("42\nPR_WATCH_RESULT pr=42 outcome=green head_sha={HEAD}\n")
+        )
+    );
+    assert_eq!(host.calls().len(), 8);
+    assert_eq!(
+        host.calls()
+            .iter()
+            .filter(|call| call["args"][1] == "create")
+            .count(),
+        1
+    );
+
+    let host = Host::new(open_steps());
+    let (code, result) = host.run(&open_args());
+    assert_eq!(code, 2, "{result}");
+    assert_eq!(result["pr"], 42);
+    assert_eq!(result["error"], "empty latest check set");
+    assert_eq!(host.calls().len(), 4);
+
+    let mut steps = open_steps();
+    let mut draft = empty_latest();
+    draft["data"]["repository"]["pullRequest"]["isDraft"] = json!(true);
+    steps[3] = api(draft);
+    let host = Host::new(steps);
+    let (code, result) = host.run(&args);
+    assert_eq!(code, 2, "{result}");
+    assert_eq!(result["error"], "empty latest check set");
+    assert_eq!(host.calls().len(), 4);
+
+    for command in ["pr-status", "pr-watch"] {
+        let host = Host::new(vec![api(empty_latest())]);
+        let (code, result) = host.run(&[command, "--pr", "42", "--head-sha", HEAD]);
+        assert_eq!(code, 2, "{result}");
+        assert_eq!(result["error"], "empty latest check set");
+        assert_eq!(host.calls().len(), 1);
+    }
 }
 
 #[test]

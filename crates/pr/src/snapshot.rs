@@ -239,6 +239,7 @@ pub(crate) fn evaluate_checks(
     required: &[String],
     allow_conflict: bool,
     legacy_receipt: bool,
+    allow_empty_latest: bool,
     repo: &str,
     fetch: &mut impl FnMut(&str, Vec<(&'static str, String)>) -> Result<Value, String>,
 ) -> Result<(), String> {
@@ -292,6 +293,7 @@ pub(crate) fn evaluate_checks(
         })?;
         let mut suite_pages = BTreeMap::new();
         for node in &nodes {
+            let mut empty_suite = None;
             let (name, state) = match verified_snapshot::check_context(field(node, "/__typename")?)
             {
                 CheckContext::Run => {
@@ -377,8 +379,14 @@ pub(crate) fn evaluate_checks(
                         latest_ids.insert(latest_id);
                     }
                     let latest_ids: Vec<_> = latest_ids.into_iter().collect();
-                    if !verified_snapshot::nonempty_latest_ids(&latest_ids) {
-                        return Err("empty latest check set".into());
+                    let empty = !verified_snapshot::nonempty_latest_ids(&latest_ids);
+                    if empty {
+                        if !allow_empty_latest {
+                            return Err("empty latest check set".into());
+                        }
+                        if result.pr_head_oid != head {
+                            return Err("empty latest check set does not match PR head".into());
+                        }
                     }
                     suites_by_check.insert(id, suite_id);
                     if let Some(previous) = suites.get(&suite_id) {
@@ -388,9 +396,10 @@ pub(crate) fn evaluate_checks(
                     }
                     let latest = verified_snapshot::contains_check_id(&latest_ids, id);
                     suites.entry(suite_id).or_insert(latest_ids);
-                    if !latest {
+                    if !latest && !empty {
                         continue;
                     }
+                    empty_suite = empty.then_some(suite_id);
                     (name, state)
                 }
                 CheckContext::Status => {
@@ -412,6 +421,11 @@ pub(crate) fn evaluate_checks(
                 .iter()
                 .any(|required_name| verified_snapshot::same_text(required_name, name))
             {
+                continue;
+            }
+            if let Some(suite_id) = empty_suite {
+                // Completion for this suite can trigger another readback.
+                result.required_suite_ids.insert(suite_id);
                 continue;
             }
             let suite = &node["checkSuite"];
@@ -439,7 +453,7 @@ pub(crate) fn evaluate_checks(
             }
         }
     }
-    for (suite, ids) in suites {
+    for (&suite, ids) in &suites {
         let observed_suites: Vec<_> = ids
             .iter()
             .map(|id| suites_by_check.get(id).copied())
@@ -447,6 +461,10 @@ pub(crate) fn evaluate_checks(
         if !verified_snapshot::latest_members_belong(suite, &observed_suites) {
             return Err("latest check missing from complete rollup".into());
         }
+    }
+    if suites.values().any(Vec::is_empty) {
+        // Required conclusions are unverified while any latest set is empty.
+        current.clear();
     }
     let mut states = Vec::with_capacity(required.len());
     for name in required {
@@ -457,10 +475,9 @@ pub(crate) fn evaluate_checks(
         states.push(verified_snapshot::receipt_state(state, legacy_receipt));
         result.checks.push(json!({"name":name,"state":state}));
     }
-    result.required_suite_ids = required_suites
-        .into_values()
-        .flat_map(|(_, ids)| ids)
-        .collect();
+    result
+        .required_suite_ids
+        .extend(required_suites.into_values().flat_map(|(_, ids)| ids));
     let checks = verified_snapshot::fold_required_checks(&states);
     result.outcome = verified_snapshot::snapshot_outcome_label(
         verified_snapshot::snapshot_mergeability(state, &result.mergeable, checks),

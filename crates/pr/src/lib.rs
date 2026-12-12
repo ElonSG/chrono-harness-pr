@@ -750,6 +750,8 @@ impl Client {
         )?;
         let mut parsed = snapshot::pull_request(&raw, &repo, &base, number)?;
         let active = verified_snapshot::pull_request_open(&parsed.state);
+        let allow_empty_latest = active
+            && (args.protected_receipt || (args.watch_receipt && !args.draft && !parsed.draft));
         let checks = snapshot::evaluate_checks(
             &raw,
             &mut parsed,
@@ -757,6 +759,7 @@ impl Client {
             &required,
             args.allow_conflict,
             args.legacy_receipt,
+            allow_empty_latest,
             &repo,
             &mut fetch,
         );
