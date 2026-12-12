@@ -2089,6 +2089,145 @@ fn incomplete_open_auto_merge_queues_on_notification_readback() {
 
 #[test]
 #[cfg(not(verus_keep_ghost))]
+fn auto_merge_snapshot_requires_explicit_disabled_or_valid_enabled_request() {
+    let mut args = open_args();
+    args.extend(["--watch-receipt", "--auto-merge"]);
+    for request in [
+        None,
+        Some(json!(false)),
+        Some(json!([])),
+        Some(json!({})),
+        Some(json!({"enabledAt":null})),
+        Some(json!({"enabledAt":123})),
+        Some(json!({"enabledAt":""})),
+        Some(json!({"enabledAt":" "})),
+    ] {
+        let mut observed = pending();
+        let pr = observed["data"]["repository"]["pullRequest"]
+            .as_object_mut()
+            .unwrap();
+        pr.insert("id".into(), json!("PR_example"));
+        if let Some(value) = &request {
+            pr.insert("autoMergeRequest".into(), value.clone());
+        } else {
+            pr.remove("autoMergeRequest");
+        }
+        let host = Host::new(vec![
+            resolve(),
+            list(json!([{"number":42}])),
+            api(empty_latest()),
+            branch_protection(&["chrono / collection"]),
+            api(observed),
+            auto_merge_queue_reply(),
+        ]);
+        let receipt = host.receipt(&args, false, &[]);
+        let calls = host.calls();
+        assert_eq!(
+            calls.iter().filter(|call| is_auto_merge_call(call)).count(),
+            0,
+            "autoMergeRequest={request:?}"
+        );
+        assert_eq!(calls.len(), 5, "autoMergeRequest={request:?}");
+        assert_eq!(
+            receipt,
+            (
+                69,
+                format!(
+                    "42\nPR_WATCH_RESULT pr=42 outcome=query-unavailable step=snapshot attempts=1 head_sha={HEAD}\n"
+                )
+            ),
+            "autoMergeRequest={request:?}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn auto_merge_snapshot_rejects_eligibility_changes_across_pages() {
+    let mut args = open_args();
+    args.extend(["--watch-receipt", "--auto-merge"]);
+    for (field, value) in [
+        ("isDraft", json!(true)),
+        ("mergeable", json!("CONFLICTING")),
+        (
+            "autoMergeRequest",
+            json!({"enabledAt":"2026-12-12T00:00:00Z"}),
+        ),
+    ] {
+        let path = "/data/repository/object/statusCheckRollup/contexts";
+        let mut first = pending();
+        first["data"]["repository"]["pullRequest"]["id"] = json!("PR_example");
+        let contexts = first.pointer_mut(path).unwrap();
+        contexts["totalCount"] = json!(2);
+        contexts["pageInfo"] = json!({"hasNextPage":true,"endCursor":"c1"});
+
+        let mut next = first.clone();
+        next["data"]["repository"]["pullRequest"][field] = value;
+        *next.pointer_mut(path).unwrap() = json!({
+            "totalCount":2, "pageInfo":{"hasNextPage":false}, "nodes":[{
+                "__typename":"StatusContext", "context":"optional", "state":"SUCCESS",
+                "commit":{"oid":HEAD}
+            }]
+        });
+        let host = Host::new(vec![
+            resolve(),
+            list(json!([{"number":42}])),
+            api(empty_latest()),
+            branch_protection(&["chrono / collection"]),
+            api(first.clone()),
+            api(next.clone()),
+            auto_merge_queue_reply(),
+        ]);
+        let receipt = host.receipt(&args, false, &[]);
+        let calls = host.calls();
+        assert_eq!(
+            calls.iter().filter(|call| is_auto_merge_call(call)).count(),
+            0,
+            "changed {field}"
+        );
+        assert_eq!(calls.len(), 6, "changed {field}");
+        assert_eq!(
+            calls[5]["args"].as_array().unwrap().last().unwrap(),
+            "cursor=c1"
+        );
+        assert_eq!(
+            receipt,
+            (
+                69,
+                format!(
+                    "42\nPR_WATCH_RESULT pr=42 outcome=query-unavailable step=snapshot attempts=1 head_sha={HEAD}\n"
+                )
+            ),
+            "changed {field}"
+        );
+
+        // The legacy immediate-merge path must also bind continuation facts.
+        let check = &mut first.pointer_mut(CONTEXT_NODES).unwrap()[0];
+        check["status"] = json!("COMPLETED");
+        check["conclusion"] = json!("SUCCESS");
+        let host = Host::new(vec![
+            resolve(),
+            list(json!([{"number":42}])),
+            api(first),
+            api(next),
+            json!({"prefix":["pr","merge"],"stdout":"auto-merge enabled"}),
+        ]);
+        let mut legacy_args = open_args();
+        legacy_args.push("--auto-merge");
+        let (code, result) = host.run(&legacy_args);
+        let calls = host.calls();
+        assert_eq!(calls.len(), 4, "changed {field}: {calls:?}");
+        assert!(!calls.iter().any(is_auto_merge_call), "changed {field}");
+        assert_eq!(code, 2, "changed {field}: {result}");
+        assert_eq!(
+            result["error"],
+            "check continuation PR merge eligibility changed"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
 fn watched_pending_auto_merge_queues_once_before_timeout_or_green() {
     let required = "live / required";
     let mut pending = pending();

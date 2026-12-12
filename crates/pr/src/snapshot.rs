@@ -214,6 +214,11 @@ pub(crate) fn pull_request(
         }
         None
     };
+    let auto_merge_enabled = match pr.get("autoMergeRequest") {
+        Some(Value::Null) => false,
+        Some(request) if field(request, "/enabledAt").is_ok_and(|at| !at.trim().is_empty()) => true,
+        _ => return Err("invalid auto-merge request state".into()),
+    };
     Ok(Snapshot {
         number,
         node_id: pr["id"].as_str().map(str::to_owned),
@@ -228,7 +233,7 @@ pub(crate) fn pull_request(
         state: state.into(),
         merge_commit,
         draft: pr["isDraft"].as_bool().ok_or("invalid draft state")?,
-        auto_merge_enabled: !pr["autoMergeRequest"].is_null(),
+        auto_merge_enabled,
         checks: vec![],
         required_suite_ids: BTreeSet::new(),
         empty_latest: false,
@@ -245,6 +250,7 @@ pub(crate) fn evaluate_checks(
     allow_conflict: bool,
     legacy_receipt: bool,
     protected: bool,
+    auto_merge: bool,
     repo: &str,
     fetch: &mut impl FnMut(&str, Vec<(&'static str, String)>) -> Result<Value, String>,
 ) -> Result<(), String> {
@@ -296,7 +302,7 @@ pub(crate) fn evaluate_checks(
             {
                 return Err("check continuation identity mismatch".into());
             }
-            if protected {
+            if protected || auto_merge {
                 let base = field(value, "/data/repository/pullRequest/baseRefName")?;
                 let page = pull_request(&raw, repo, base, result.number)?;
                 if page.state != result.state
@@ -305,6 +311,12 @@ pub(crate) fn evaluate_checks(
                     || page.head_repository != result.head_repository
                 {
                     return Err("check continuation PR branch mismatch".into());
+                }
+                if page.draft != result.draft
+                    || page.mergeable != result.mergeable
+                    || page.auto_merge_enabled != result.auto_merge_enabled
+                {
+                    return Err("check continuation PR merge eligibility changed".into());
                 }
             }
             Ok(raw["data"]["repository"]["object"]["statusCheckRollup"]["contexts"].take())

@@ -776,6 +776,7 @@ impl Client {
             args.allow_conflict,
             args.legacy_receipt,
             protected,
+            args.auto_merge,
             &repo,
             &mut |query, variables| fetch(self, query, variables),
         );
@@ -1052,6 +1053,9 @@ impl Client {
     }
 
     fn queue_auto_merge(&mut self, parsed: &snapshot::Snapshot, head: &str) -> Result<(), String> {
+        if parsed.auto_merge_enabled {
+            return Ok(());
+        }
         let id = parsed
             .node_id
             .as_deref()
