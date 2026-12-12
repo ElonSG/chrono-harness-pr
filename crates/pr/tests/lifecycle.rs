@@ -2018,6 +2018,75 @@ fn is_auto_merge_call(call: &Value) -> bool {
             .any(|arg| arg.as_str().is_some_and(|s| s.contains("mutation(")))
 }
 
+#[cfg(not(verus_keep_ghost))]
+fn auto_merge_queue_reply() -> Value {
+    api(json!({"data":{"enablePullRequestAutoMerge":{"pullRequest":{
+        "id":"PR_example","headRefOid":HEAD,"autoMergeRequest":{"enabledAt":"2026-12-12T00:00:00Z"}
+    }}}}))
+}
+
+#[cfg(not(verus_keep_ghost))]
+fn assert_auto_merge_queues_after_incomplete_open(after_notification: bool) {
+    let mut incomplete = empty_latest();
+    incomplete["data"]["repository"]["pullRequest"]["id"] = json!("PR_example");
+    let mut ready = pending();
+    ready["data"]["repository"]["pullRequest"]["id"] = json!("PR_example");
+    let mut steps = vec![
+        resolve(),
+        list(json!([{"number":42}])),
+        api(incomplete.clone()),
+        branch_protection(&["chrono / collection"]),
+    ];
+    let mut events = vec![];
+    if after_notification {
+        steps.push(api(incomplete));
+        events.push(completed_event());
+    }
+    steps.push(api(ready));
+    let queue_index = steps.len();
+    steps.push(auto_merge_queue_reply());
+    let host = Host::new(steps);
+    let mut args = open_args();
+    args.extend(["--watch-receipt", "--auto-merge", "--timeout-seconds", "1"]);
+    assert_eq!(
+        host.receipt(&args, true, &events),
+        (
+            124,
+            format!(
+                "42\nPR_WATCH_RESULT pr=42 outcome=timeout pending=1 missing=0 head_sha={HEAD}\n"
+            )
+        )
+    );
+    let calls = host.calls();
+    let requests: Vec<_> = calls
+        .iter()
+        .enumerate()
+        .filter(|(_, call)| is_auto_merge_call(call))
+        .collect();
+    assert_eq!(requests.len(), 1, "expected one pending queue request");
+    assert_eq!(requests[0].0, queue_index, "{calls:?}");
+    let argv = requests[0].1["args"].as_array().unwrap();
+    assert_eq!(argv[..3], [json!("api"), json!("graphql"), json!("-f")]);
+    let query = argv[3].as_str().unwrap();
+    assert!(query.contains("enablePullRequestAutoMerge"));
+    assert!(query.contains("expectedHeadOid:$head"));
+    assert_eq!(argv[5], "pr=PR_example");
+    assert_eq!(argv[7], format!("head={HEAD}"));
+    assert_eq!(calls.len(), queue_index + 1, "{calls:?}");
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn incomplete_open_auto_merge_queues_on_first_protected_read() {
+    assert_auto_merge_queues_after_incomplete_open(false);
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn incomplete_open_auto_merge_queues_on_notification_readback() {
+    assert_auto_merge_queues_after_incomplete_open(true);
+}
+
 #[test]
 #[cfg(not(verus_keep_ghost))]
 fn watched_pending_auto_merge_queues_once_before_timeout_or_green() {
@@ -2042,14 +2111,16 @@ fn watched_pending_auto_merge_queues_once_before_timeout_or_green() {
             api(pending.clone()),
             branch_protection(&[required]),
             api(pending.clone()),
-            api(json!({"data":{"enablePullRequestAutoMerge":{"pullRequest":{
-                "id":"PR_example","headRefOid":HEAD,"autoMergeRequest":{"enabledAt":"2026-12-12T00:00:00Z"}
-            }}}})),
+            auto_merge_queue_reply(),
         ];
         let mut args = open_args();
         args.extend(["--watch-receipt", "--auto-merge"]);
         let mut events = vec![];
         let (code, detail) = if let Some(state) = state {
+            let mut pending_event = completed_event();
+            pending_event["workflow_run"]["id"] = json!(856);
+            events.push(pending_event);
+            steps.push(api(pending.clone()));
             let mut settled = pending.clone();
             let pr = &mut settled["data"]["repository"]["pullRequest"];
             pr["state"] = json!(state);
@@ -2118,6 +2189,50 @@ fn watched_pending_auto_merge_queues_once_before_timeout_or_green() {
 
 #[test]
 #[cfg(not(verus_keep_ghost))]
+fn deferred_open_auto_merge_skips_already_enabled_or_conflicting_pending_readback() {
+    let mut args = open_args();
+    args.extend(["--watch-receipt", "--auto-merge", "--timeout-seconds", "1"]);
+    for (field, value) in [
+        (
+            "autoMergeRequest",
+            json!({"enabledAt":"2026-12-12T00:00:00Z"}),
+        ),
+        ("mergeable", json!("CONFLICTING")),
+    ] {
+        let mut observed = pending();
+        let pr = &mut observed["data"]["repository"]["pullRequest"];
+        pr["id"] = json!("PR_example");
+        pr[field] = value;
+        let mut args = args.clone();
+        if field == "mergeable" {
+            args.push("--allow-conflict");
+        }
+        let host = Host::new(vec![
+            resolve(),
+            list(json!([{"number":42}])),
+            api(empty_latest()),
+            branch_protection(&["chrono / collection"]),
+            api(empty_latest()),
+            api(observed),
+        ]);
+        assert_eq!(
+            host.receipt(&args, true, &[completed_event()]),
+            (
+                124,
+                format!(
+                    "42\nPR_WATCH_RESULT pr=42 outcome=timeout pending=1 missing=0 head_sha={HEAD}\n"
+                )
+            ),
+            "{field}"
+        );
+        let calls = host.calls();
+        assert_eq!(calls.len(), 6, "{calls:?}");
+        assert!(!calls.iter().any(is_auto_merge_call), "{calls:?}");
+    }
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
 fn deferred_open_auto_merge_skips_red_and_timeout() {
     let name = "chrono / collection";
     let mut failed = snapshot();
@@ -2138,13 +2253,6 @@ fn deferred_open_auto_merge_skips_red_and_timeout() {
             None,
             124,
             "timeout pending=0 missing=1".to_owned(),
-        ),
-        (
-            empty_latest(),
-            pending(),
-            None,
-            124,
-            "timeout pending=1 missing=0".to_owned(),
         ),
     ] {
         // A missing node ID must not be the reason the pending queue is skipped.
@@ -2386,9 +2494,7 @@ fn pending_auto_merge_queues_only_on_a_protected_head() {
             branch_protection(&[required]),
         ];
         if covered {
-            steps.push(api(json!({"data":{"enablePullRequestAutoMerge":{"pullRequest":{
-                "id":"PR_example","headRefOid":HEAD,"autoMergeRequest":{"enabledAt":"2026-12-12T00:00:00Z"}
-            }}}})));
+            steps.push(auto_merge_queue_reply());
         }
         let host = Host::new(steps);
         let mut args = open_args();

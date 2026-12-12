@@ -438,7 +438,6 @@ struct Client {
     no_deadline: bool,
     result: Value,
     watch_head_branch: Option<(String, String)>,
-    queue_on_watch: bool,
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -542,7 +541,6 @@ impl Client {
             no_deadline: args.no_deadline,
             result,
             watch_head_branch: None,
-            queue_on_watch: false,
         };
         if let Err(err) = reminders::expire(&client.root) {
             client.result["reminder_error"] = json!(err.to_string());
@@ -1011,7 +1009,6 @@ impl Client {
         )? {
             if args.watch_receipt && !parsed.draft {
                 // The protected watcher reads live requirements before deciding checks or merging.
-                self.queue_on_watch = args.auto_merge && !parsed.empty_latest;
                 self.result["outcome"] = json!(outcome);
                 return Ok(());
             }
@@ -1379,32 +1376,39 @@ impl Client {
         }
         let number = args.number()?;
         let head = args.get("--head-sha")?;
-        let mut current = self.snapshot(number, head, args)?;
+        let read_snapshot = |client: &mut Self| -> Result<snapshot::Snapshot, String> {
+            let observed = client.snapshot(number, head, args)?;
+            // Protected watch has loaded live requirements and verified the source branch.
+            if args.protected_receipt
+                && client.result["auto_merge_requested"] != true
+                && !observed.auto_merge_enabled
+                && !observed.empty_latest
+                && verified_snapshot::pull_request_open(&observed.state)
+                && observed.mergeable != "CONFLICTING"
+                && matches!(
+                    verified_snapshot::open_auto_merge(
+                        args.auto_merge,
+                        args.draft,
+                        observed.draft,
+                        head,
+                        &observed.head,
+                        &observed.pr_head_oid,
+                        observed.outcome,
+                    ),
+                    verified_snapshot::AutoMerge::Queue
+                )
+            {
+                client.queue_auto_merge(&observed, head)?;
+            }
+            Ok(observed)
+        };
+        let mut current = read_snapshot(self)?;
         let wait_outcome =
             |value| verified_snapshot::receipt_wait_outcome(value, args.legacy_receipt);
         if args.command == "pr-status"
             || !verified_snapshot::wait_for_pr(wait_outcome(current.outcome))
         {
             return Ok(());
-        }
-        // The open handoff has read live protection and bound this snapshot to its source branch.
-        if self.queue_on_watch
-            && !current.empty_latest
-            && verified_snapshot::pull_request_open(&current.state)
-            && matches!(
-                verified_snapshot::open_auto_merge(
-                    args.auto_merge,
-                    args.draft,
-                    current.draft,
-                    head,
-                    &current.head,
-                    &current.pr_head_oid,
-                    current.outcome,
-                ),
-                verified_snapshot::AutoMerge::Queue
-            )
-        {
-            self.queue_auto_merge(&current, head)?;
         }
         let mut frames = notification::Frames::stdin(
             Some(self.started + self.budget),
@@ -1426,7 +1430,7 @@ impl Client {
             self.result["receipts"].as_array_mut().unwrap().truncate(1);
             readbacks += 1;
             self.result["notification_readbacks"] = json!(readbacks);
-            let next = self.snapshot(number, head, args)?;
+            let next = read_snapshot(self)?;
             let base_changed = verified_snapshot::report_base_change(
                 &next.state,
                 &current.head,

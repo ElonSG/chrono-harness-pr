@@ -15,6 +15,7 @@ pub(crate) const QUERY: &str = r#"query($owner:String!,$name:String!,$number:Int
       baseRef { target { oid } }
       headRef { target { oid } }
       mergeCommit { oid }
+      autoMergeRequest { enabledAt }
     }
     object(oid:$head) { ... on Commit {
       oid statusCheckRollup { contexts(first:100,after:$cursor) {
@@ -150,6 +151,7 @@ pub(crate) struct Snapshot {
     pub pr_head_oid: String,
     pub state: String,
     pub draft: bool,
+    pub auto_merge_enabled: bool,
     pub merge_commit: Option<String>,
     pub checks: Vec<Value>,
     pub required_suite_ids: BTreeSet<u64>,
@@ -226,6 +228,7 @@ pub(crate) fn pull_request(
         state: state.into(),
         merge_commit,
         draft: pr["isDraft"].as_bool().ok_or("invalid draft state")?,
+        auto_merge_enabled: !pr["autoMergeRequest"].is_null(),
         checks: vec![],
         required_suite_ids: BTreeSet::new(),
         empty_latest: false,
