@@ -438,7 +438,7 @@ struct Client {
     no_deadline: bool,
     result: Value,
     watch_head_branch: Option<(String, String)>,
-    deferred_auto_merge: bool,
+    queue_on_watch: bool,
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -542,7 +542,7 @@ impl Client {
             no_deadline: args.no_deadline,
             result,
             watch_head_branch: None,
-            deferred_auto_merge: false,
+            queue_on_watch: false,
         };
         if let Err(err) = reminders::expire(&client.root) {
             client.result["reminder_error"] = json!(err.to_string());
@@ -1009,10 +1009,13 @@ impl Client {
             args.draft,
             parsed.draft,
         )? {
-            if parsed.mergeable == "CONFLICTING"
-                && parsed.outcome == "failed"
-                && (!args.watch_receipt || parsed.draft)
-            {
+            if args.watch_receipt && !parsed.draft {
+                // The protected watcher reads live requirements before deciding checks or merging.
+                self.queue_on_watch = args.auto_merge && !parsed.empty_latest;
+                self.result["outcome"] = json!(outcome);
+                return Ok(());
+            }
+            if parsed.mergeable == "CONFLICTING" && parsed.outcome == "failed" {
                 return Ok(());
             }
             match verified_snapshot::open_auto_merge(
@@ -1030,13 +1033,6 @@ impl Client {
                     return Ok(());
                 }
                 verified_snapshot::AutoMerge::Preserve => return Ok(()),
-                verified_snapshot::AutoMerge::Queue | verified_snapshot::AutoMerge::Request
-                    if parsed.empty_latest =>
-                {
-                    // Only the protected watch can clear the incomplete check observation.
-                    self.deferred_auto_merge = true;
-                    return Ok(());
-                }
                 verified_snapshot::AutoMerge::Queue => {
                     let protected = self.protected_checks()?;
                     if !self
@@ -1047,35 +1043,7 @@ impl Client {
                     {
                         return Ok(());
                     }
-                    let id = parsed
-                        .node_id
-                        .as_deref()
-                        .filter(|value| !value.is_empty())
-                        .ok_or("missing PR node ID for auto-merge")?;
-                    let mutation = "mutation($pr:ID!,$head:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$pr,expectedHeadOid:$head,mergeMethod:MERGE}){pullRequest{id headRefOid autoMergeRequest{enabledAt}}}}";
-                    let reply = self.call(
-                        vec![
-                            "api".into(),
-                            "graphql".into(),
-                            "-f".into(),
-                            format!("query={mutation}"),
-                            "-f".into(),
-                            format!("pr={id}"),
-                            "-f".into(),
-                            format!("head={head}"),
-                        ],
-                        &[],
-                    )?;
-                    let pr = &reply["data"]["enablePullRequestAutoMerge"]["pullRequest"];
-                    if pr["id"].as_str() != Some(id)
-                        || pr["headRefOid"].as_str() != Some(head)
-                        || snapshot::field(pr, "/autoMergeRequest/enabledAt")?.is_empty()
-                    {
-                        return Err(
-                            "auto-merge queue receipt does not match requested PR and head".into(),
-                        );
-                    }
-                    self.result["auto_merge_requested"] = json!(true);
+                    self.queue_auto_merge(&parsed, head)?;
                 }
                 verified_snapshot::AutoMerge::Request => {
                     self.request_auto_merge(number, head)?;
@@ -1083,6 +1051,37 @@ impl Client {
             }
             self.result["outcome"] = json!(outcome);
         }
+        Ok(())
+    }
+
+    fn queue_auto_merge(&mut self, parsed: &snapshot::Snapshot, head: &str) -> Result<(), String> {
+        let id = parsed
+            .node_id
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .ok_or("missing PR node ID for auto-merge")?;
+        let mutation = "mutation($pr:ID!,$head:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$pr,expectedHeadOid:$head,mergeMethod:MERGE}){pullRequest{id headRefOid autoMergeRequest{enabledAt}}}}";
+        let reply = self.call(
+            vec![
+                "api".into(),
+                "graphql".into(),
+                "-f".into(),
+                format!("query={mutation}"),
+                "-f".into(),
+                format!("pr={id}"),
+                "-f".into(),
+                format!("head={head}"),
+            ],
+            &[],
+        )?;
+        let pr = &reply["data"]["enablePullRequestAutoMerge"]["pullRequest"];
+        if pr["id"].as_str() != Some(id)
+            || pr["headRefOid"].as_str() != Some(head)
+            || snapshot::field(pr, "/autoMergeRequest/enabledAt")?.is_empty()
+        {
+            return Err("auto-merge queue receipt does not match requested PR and head".into());
+        }
+        self.result["auto_merge_requested"] = json!(true);
         Ok(())
     }
 
@@ -1202,7 +1201,11 @@ impl Client {
                 complete,
                 &policy_states,
             ) {
-                if std::mem::take(&mut self.deferred_auto_merge) && self.result["draft"] == false {
+                if args.auto_merge
+                    && self.result["pr_state"] == "OPEN"
+                    && self.result["draft"] == false
+                    && self.result["auto_merge_requested"] != true
+                {
                     step = "auto-merge";
                     self.request_auto_merge(args.number()?, expected)?;
                 }
@@ -1384,6 +1387,25 @@ impl Client {
         {
             return Ok(());
         }
+        // The open handoff has read live protection and bound this snapshot to its source branch.
+        if self.queue_on_watch
+            && !current.empty_latest
+            && verified_snapshot::pull_request_open(&current.state)
+            && matches!(
+                verified_snapshot::open_auto_merge(
+                    args.auto_merge,
+                    args.draft,
+                    current.draft,
+                    head,
+                    &current.head,
+                    &current.pr_head_oid,
+                    current.outcome,
+                ),
+                verified_snapshot::AutoMerge::Queue
+            )
+        {
+            self.queue_auto_merge(&current, head)?;
+        }
         let mut frames = notification::Frames::stdin(
             Some(self.started + self.budget),
             self.config.output_limit_bytes,
@@ -1516,7 +1538,8 @@ pub fn run_with_open_number(
                                 " check=mergeability state=CONFLICTING",
                             );
                         }
-                        if client.result["outcome"] == "failed" {
+                        let draft = args.draft || client.result["draft"] == true;
+                        if draft && client.result["outcome"] == "failed" {
                             if let Some(row) =
                                 client.result["checks"].as_array().and_then(|checks| {
                                     checks.iter().find(|row| {
@@ -1540,7 +1563,7 @@ pub fn run_with_open_number(
                                 );
                             }
                         }
-                        if args.draft || client.result["draft"] == true {
+                        if draft {
                             return CliOutput {
                                 exit_code: 0,
                                 stdout: String::new(),
