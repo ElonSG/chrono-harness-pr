@@ -1935,51 +1935,161 @@ fn empty_latest_is_pending_only_in_protected_watch_paths() {
 
 #[test]
 #[cfg(not(verus_keep_ghost))]
-fn empty_latest_open_handoff_preserves_branch_and_skips_auto_merge() {
+fn deferred_open_auto_merge_requires_matching_branch_and_final_protection() {
     let name = "chrono / collection";
-    let mut opening = empty_latest();
-    opening["data"]["repository"]["pullRequest"]["id"] = json!("PR_example");
     let mut args = open_args();
     args.extend(["--watch-receipt", "--auto-merge"]);
-    for branch in ["integration/change", "integration/other"] {
+    for (branch, final_check, code, detail) in [
+        ("integration/change", Some(name), 0, "green"),
+        (
+            "integration/other",
+            None,
+            69,
+            "query-unavailable step=snapshot attempts=1",
+        ),
+        (
+            "integration/change",
+            Some("other"),
+            69,
+            "query-unavailable step=required-set attempts=1",
+        ),
+    ] {
         let mut watched = snapshot();
         watched["data"]["repository"]["pullRequest"]["headRefName"] = json!(branch);
         let mut steps = vec![
             resolve(),
             list(json!([{"number":42}])),
-            api(opening.clone()),
+            api(empty_latest()),
             branch_protection(&[name]),
+            api(empty_latest()),
             api(watched),
         ];
-        let same_branch = branch == "integration/change";
-        let (code, detail) = if same_branch {
-            steps.push(branch_protection(&[name]));
-            (0, "green")
-        } else {
-            (69, "query-unavailable step=snapshot attempts=1")
-        };
+        if let Some(check) = final_check {
+            steps.push(branch_protection(&[check]));
+        }
+        if code == 0 {
+            steps.push(json!({"prefix":["pr","merge"],"stdout":"auto-merge enabled"}));
+        }
+        let expected_calls = steps.len();
         let host = Host::new(steps);
-        let actual = host.receipt(&args, false, &[]);
-        let calls = host.calls();
-        assert!(
-            !calls.iter().any(|call| {
-                let args = call["args"].as_array().unwrap();
-                args[0] == "pr" && args[1] == "merge"
-                    || args
-                        .iter()
-                        .any(|arg| arg.as_str().is_some_and(|s| s.contains("mutation(")))
-            }),
-            "{calls:?}"
-        );
         assert_eq!(
-            actual,
+            host.receipt(&args, false, &[completed_event()]),
             (
                 code,
                 format!("42\nPR_WATCH_RESULT pr=42 outcome={detail} head_sha={HEAD}\n")
             )
         );
-        assert_eq!(calls.len(), if same_branch { 6 } else { 5 });
+        let calls = host.calls();
+        assert_eq!(calls.len(), expected_calls, "{calls:?}");
+        for call in &calls[..6] {
+            assert!(!is_auto_merge_call(call), "{call}");
+        }
+        if final_check.is_some() {
+            assert_eq!(
+                calls[6]["args"],
+                json!(["api", "repos/example/host/branches/dev"])
+            );
+        }
+        if code == 0 {
+            assert_eq!(
+                calls[7]["args"],
+                json!([
+                    "pr",
+                    "merge",
+                    "42",
+                    "--repo",
+                    "example/host",
+                    "--auto",
+                    "--merge",
+                    "--match-head-commit",
+                    HEAD
+                ])
+            );
+        }
     }
+}
+
+#[cfg(not(verus_keep_ghost))]
+fn is_auto_merge_call(call: &Value) -> bool {
+    let args = call["args"].as_array().unwrap();
+    args[0] == "pr" && args[1] == "merge"
+        || args
+            .iter()
+            .any(|arg| arg.as_str().is_some_and(|s| s.contains("mutation(")))
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn deferred_open_auto_merge_skips_red_and_timeout() {
+    let name = "chrono / collection";
+    let mut failed = snapshot();
+    failed.pointer_mut(CONTEXT_NODES).unwrap()[0]["conclusion"] = json!("FAILURE");
+    let mut args = open_args();
+    args.extend(["--watch-receipt", "--auto-merge"]);
+    for (continued, code, detail) in [
+        (Some(failed), 1, format!("red check={name} state=FAILURE")),
+        (None, 124, "timeout pending=0 missing=1".to_owned()),
+    ] {
+        let mut steps = vec![
+            resolve(),
+            list(json!([{"number":42}])),
+            api(empty_latest()),
+            branch_protection(&[name]),
+            api(empty_latest()),
+        ];
+        let hold = continued.is_none();
+        let mut args = args.clone();
+        let mut events = vec![];
+        if let Some(snapshot) = continued {
+            steps.push(api(snapshot));
+            events.push(completed_event());
+        } else {
+            args.extend(["--timeout-seconds", "1"]);
+        }
+        let expected_calls = steps.len();
+        let host = Host::new(steps);
+        assert_eq!(
+            host.receipt(&args, hold, &events),
+            (
+                code,
+                format!("42\nPR_WATCH_RESULT pr=42 outcome={detail} head_sha={HEAD}\n")
+            )
+        );
+        let calls = host.calls();
+        assert_eq!(calls.len(), expected_calls, "{calls:?}");
+        assert!(!calls.iter().any(is_auto_merge_call), "{calls:?}");
+    }
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn immediate_open_auto_merge_is_not_repeated_by_the_watch() {
+    let name = "chrono / collection";
+    let host = Host::new(vec![
+        resolve(),
+        list(json!([{"number":42}])),
+        api(snapshot()),
+        json!({"prefix":["pr","merge"],"stdout":"auto-merge enabled"}),
+        branch_protection(&[name]),
+        api(snapshot()),
+        branch_protection(&[name]),
+    ]);
+    let mut args = open_args();
+    args.extend(["--watch-receipt", "--auto-merge"]);
+    assert_eq!(
+        host.receipt(&args, false, &[]),
+        (
+            0,
+            format!("42\nPR_WATCH_RESULT pr=42 outcome=green head_sha={HEAD}\n")
+        )
+    );
+    let calls = host.calls();
+    assert_eq!(calls.len(), 7, "{calls:?}");
+    assert!(is_auto_merge_call(&calls[3]));
+    assert_eq!(
+        calls.iter().filter(|call| is_auto_merge_call(call)).count(),
+        1
+    );
 }
 
 #[test]

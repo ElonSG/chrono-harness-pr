@@ -438,6 +438,7 @@ struct Client {
     no_deadline: bool,
     result: Value,
     watch_head_branch: Option<(String, String)>,
+    deferred_auto_merge: bool,
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -541,6 +542,7 @@ impl Client {
             no_deadline: args.no_deadline,
             result,
             watch_head_branch: None,
+            deferred_auto_merge: false,
         };
         if let Err(err) = reminders::expire(&client.root) {
             client.result["reminder_error"] = json!(err.to_string());
@@ -1031,7 +1033,8 @@ impl Client {
                 verified_snapshot::AutoMerge::Queue | verified_snapshot::AutoMerge::Request
                     if parsed.empty_latest =>
                 {
-                    // Publish the PR and let the protected watcher verify the checks.
+                    // Only the protected watch can clear the incomplete check observation.
+                    self.deferred_auto_merge = true;
                     return Ok(());
                 }
                 verified_snapshot::AutoMerge::Queue => {
@@ -1075,25 +1078,30 @@ impl Client {
                     self.result["auto_merge_requested"] = json!(true);
                 }
                 verified_snapshot::AutoMerge::Request => {
-                    self.call(
-                        vec![
-                            "pr".into(),
-                            "merge".into(),
-                            number.to_string(),
-                            "--repo".into(),
-                            self.config.repository.clone(),
-                            "--auto".into(),
-                            "--merge".into(),
-                            "--match-head-commit".into(),
-                            head.into(),
-                        ],
-                        &[],
-                    )?;
-                    self.result["auto_merge_requested"] = json!(true);
+                    self.request_auto_merge(number, head)?;
                 }
             }
             self.result["outcome"] = json!(outcome);
         }
+        Ok(())
+    }
+
+    fn request_auto_merge(&mut self, number: u64, head: &str) -> Result<(), String> {
+        self.call(
+            vec![
+                "pr".into(),
+                "merge".into(),
+                number.to_string(),
+                "--repo".into(),
+                self.config.repository.clone(),
+                "--auto".into(),
+                "--merge".into(),
+                "--match-head-commit".into(),
+                head.into(),
+            ],
+            &[],
+        )?;
+        self.result["auto_merge_requested"] = json!(true);
         Ok(())
     }
 
@@ -1194,6 +1202,10 @@ impl Client {
                 complete,
                 &policy_states,
             ) {
+                if std::mem::take(&mut self.deferred_auto_merge) && self.result["draft"] == false {
+                    step = "auto-merge";
+                    self.request_auto_merge(args.number()?, expected)?;
+                }
                 ("green", String::new())
             } else if deadline && args.legacy_receipt && head != expected {
                 ("timeout", format!(" observed_head={head}"))
