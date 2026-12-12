@@ -153,6 +153,7 @@ pub(crate) struct Snapshot {
     pub merge_commit: Option<String>,
     pub checks: Vec<Value>,
     pub required_suite_ids: BTreeSet<u64>,
+    pub empty_latest: bool,
     pub outcome: &'static str,
 }
 
@@ -227,6 +228,7 @@ pub(crate) fn pull_request(
         draft: pr["isDraft"].as_bool().ok_or("invalid draft state")?,
         checks: vec![],
         required_suite_ids: BTreeSet::new(),
+        empty_latest: false,
         outcome: "pending",
     })
 }
@@ -239,12 +241,13 @@ pub(crate) fn evaluate_checks(
     required: &[String],
     allow_conflict: bool,
     legacy_receipt: bool,
-    allow_empty_latest: bool,
+    protected: bool,
     repo: &str,
     fetch: &mut impl FnMut(&str, Vec<(&'static str, String)>) -> Result<Value, String>,
 ) -> Result<(), String> {
     let observed = result.head.as_str();
     let state = result.state.as_str();
+    let allow_empty_latest = protected && verified_snapshot::pull_request_open(state);
     if verified_snapshot::observed_head_is_stale(observed, head) {
         result.outcome = "stale";
         return Ok(());
@@ -265,6 +268,7 @@ pub(crate) fn evaluate_checks(
         .get("statusCheckRollup")
         .ok_or("missing check rollup field")?;
     let mut current = BTreeMap::new();
+    let mut empty_names = BTreeSet::new();
     let mut required_suites: BTreeMap<&str, (Option<u64>, BTreeSet<u64>)> = BTreeMap::new();
     let mut suites_by_check = BTreeMap::new();
     let mut suites: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
@@ -288,6 +292,17 @@ pub(crate) fn evaluate_checks(
                     != Some(result.number)
             {
                 return Err("check continuation identity mismatch".into());
+            }
+            if protected {
+                let base = field(value, "/data/repository/pullRequest/baseRefName")?;
+                let page = pull_request(&raw, repo, base, result.number)?;
+                if page.state != result.state
+                    || page.head != head
+                    || page.branch != result.branch
+                    || page.head_repository != result.head_repository
+                {
+                    return Err("check continuation PR branch mismatch".into());
+                }
             }
             Ok(raw["data"]["repository"]["object"]["statusCheckRollup"]["contexts"].take())
         })?;
@@ -384,8 +399,12 @@ pub(crate) fn evaluate_checks(
                         if !allow_empty_latest {
                             return Err("empty latest check set".into());
                         }
-                        if result.pr_head_oid != head {
-                            return Err("empty latest check set does not match PR head".into());
+                        if latest["totalCount"].as_u64() != Some(0)
+                            || !latest
+                                .pointer("/pageInfo/endCursor")
+                                .is_some_and(Value::is_null)
+                        {
+                            return Err("incomplete empty latest check page".into());
                         }
                     }
                     suites_by_check.insert(id, suite_id);
@@ -417,15 +436,16 @@ pub(crate) fn evaluate_checks(
             if !verified_snapshot::nonempty_check_name(name) {
                 return Err("empty or ambiguous check name".into());
             }
+            if let Some(suite_id) = empty_suite {
+                // Every unresolved suite can trigger another readback.
+                result.required_suite_ids.insert(suite_id);
+                empty_names.insert(name);
+                continue;
+            }
             if !required
                 .iter()
                 .any(|required_name| verified_snapshot::same_text(required_name, name))
             {
-                continue;
-            }
-            if let Some(suite_id) = empty_suite {
-                // Completion for this suite can trigger another readback.
-                result.required_suite_ids.insert(suite_id);
                 continue;
             }
             let suite = &node["checkSuite"];
@@ -462,9 +482,19 @@ pub(crate) fn evaluate_checks(
             return Err("latest check missing from complete rollup".into());
         }
     }
-    if suites.values().any(Vec::is_empty) {
-        // Required conclusions are unverified while any latest set is empty.
-        current.clear();
+    result.empty_latest = !empty_names.is_empty();
+    if result.empty_latest {
+        // An unresolved suite prevents green, but cannot erase an independent failure.
+        current.retain(|name, state| {
+            !empty_names.contains(name)
+                && matches!(
+                    verified_snapshot::classify_check(verified_snapshot::receipt_state(
+                        state,
+                        legacy_receipt
+                    )),
+                    CheckClass::Failed
+                )
+        });
     }
     let mut states = Vec::with_capacity(required.len());
     for name in required {

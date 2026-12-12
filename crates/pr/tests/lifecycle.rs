@@ -247,6 +247,7 @@ fn empty_latest() -> Value {
     let latest = &mut value.pointer_mut(CONTEXT_NODES).unwrap()[0]["checkSuite"]["checkRuns"];
     latest["nodes"] = json!([]);
     latest["totalCount"] = json!(0);
+    latest["pageInfo"]["endCursor"] = Value::Null;
     value
 }
 
@@ -641,6 +642,197 @@ fn empty_latest_does_not_allow_invalid_readbacks() {
         (
             4,
             format!("PR_WATCH_RESULT pr=42 outcome=stale observed_head={OTHER} head_sha={HEAD}\n")
+        )
+    );
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn protected_watch_rejects_identity_changes_on_snapshot_and_continuation() {
+    let name = "chrono / collection";
+    let unavailable = (
+        69,
+        format!(
+            "PR_WATCH_RESULT pr=42 outcome=query-unavailable step=snapshot attempts=1 head_sha={HEAD}\n"
+        ),
+    );
+    let mut mismatched = snapshot();
+    mismatched["data"]["repository"]["pullRequest"]["headRefOid"] = json!(OTHER);
+    for mode in ["--protected-receipt", "--legacy-receipt"] {
+        assert_eq!(
+            receipt_case(
+                mode,
+                vec![
+                    branch_protection(&[name]),
+                    api(mismatched.clone()),
+                    branch_protection(&[name])
+                ],
+                HEAD,
+                false,
+                &[],
+            ),
+            unavailable
+        );
+    }
+    for (field, value) in [
+        ("/headRefOid", json!(OTHER)),
+        ("/headRefName", json!("integration/other")),
+        ("/headRepository/nameWithOwner", json!("other/host")),
+    ] {
+        let mut changed = snapshot();
+        *changed["data"]["repository"]["pullRequest"]
+            .pointer_mut(field)
+            .unwrap() = value;
+        assert_eq!(
+            receipt_case(
+                "--protected-receipt",
+                vec![
+                    branch_protection(&[name]),
+                    api(empty_latest()),
+                    api(changed),
+                    branch_protection(&[name])
+                ],
+                HEAD,
+                false,
+                &[completed_event()],
+            ),
+            unavailable,
+            "changed {field}"
+        );
+    }
+
+    let path = "/data/repository/object/statusCheckRollup/contexts";
+    let mut first = snapshot();
+    first.pointer_mut(path).unwrap()["totalCount"] = json!(2);
+    first.pointer_mut(path).unwrap()["pageInfo"] = json!({"hasNextPage":true,"endCursor":"c1"});
+    let mut next = first.clone();
+    next["data"]["repository"]["pullRequest"]["headRef"]["target"]["oid"] = json!(OTHER);
+    *next.pointer_mut(path).unwrap() = json!({
+        "totalCount":2, "pageInfo":{"hasNextPage":false}, "nodes":[{
+            "__typename":"StatusContext", "context":"optional", "state":"SUCCESS",
+            "commit":{"oid":HEAD}
+        }]
+    });
+    assert_eq!(
+        protected_case(
+            vec![
+                branch_protection(&[name]),
+                api(first),
+                api(next),
+                branch_protection(&[name])
+            ],
+            HEAD,
+            false,
+        ),
+        unavailable
+    );
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn empty_latest_requires_complete_pagination_metadata() {
+    let name = "chrono / collection";
+    for (field, value) in [
+        ("totalCount", None),
+        ("totalCount", Some(Value::Null)),
+        ("endCursor", None),
+        ("endCursor", Some(json!("cursor"))),
+    ] {
+        let mut malformed = empty_latest();
+        let latest =
+            &mut malformed.pointer_mut(CONTEXT_NODES).unwrap()[0]["checkSuite"]["checkRuns"];
+        let page = if field == "endCursor" {
+            &mut latest["pageInfo"]
+        } else {
+            latest
+        };
+        let page = page.as_object_mut().unwrap();
+        if let Some(value) = value {
+            page.insert(field.into(), value);
+        } else {
+            page.remove(field);
+        }
+        for after_notification in [false, true] {
+            let mut steps = vec![branch_protection(&[name])];
+            let mut events = Vec::new();
+            if after_notification {
+                steps.push(api(empty_latest()));
+                events.push(completed_event());
+            }
+            steps.push(api(malformed.clone()));
+            let host = Host::new(steps);
+            assert_eq!(
+                host.receipt(
+                    &[
+                        "pr-watch",
+                        "--protected-receipt",
+                        "--pr",
+                        "42",
+                        "--head-sha",
+                        HEAD,
+                        "--timeout-seconds",
+                        "1"
+                    ],
+                    true,
+                    &events,
+                ),
+                (
+                    69,
+                    format!(
+                        "PR_WATCH_RESULT pr=42 outcome=query-unavailable step=snapshot attempts=1 head_sha={HEAD}\n"
+                    )
+                ),
+                "{field}, after notification: {after_notification}"
+            );
+            assert_eq!(host.calls().len(), if after_notification { 3 } else { 2 });
+        }
+    }
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn empty_optional_suite_preserves_required_red_and_can_trigger_readback() {
+    let name = "chrono / collection";
+    let mut mixed = empty_latest();
+    let nodes = mixed
+        .pointer_mut(CONTEXT_NODES)
+        .unwrap()
+        .as_array_mut()
+        .unwrap();
+    nodes[0]["name"] = json!("optional / job");
+    nodes.push(json!({
+        "__typename":"StatusContext", "context":name, "state":"FAILURE", "commit":{"oid":HEAD}
+    }));
+    let mut passing = mixed.clone();
+    passing.pointer_mut(CONTEXT_NODES).unwrap()[1]["state"] = json!("SUCCESS");
+    assert_eq!(
+        protected_case(vec![branch_protection(&[name]), api(mixed)], HEAD, true),
+        (
+            1,
+            format!(
+                "PR_WATCH_RESULT pr=42 outcome=red check={name} state=FAILURE head_sha={HEAD}\n"
+            )
+        )
+    );
+    let mut event = completed_event();
+    event["workflow_run"]["pull_requests"] = json!([]);
+    event["workflow_run"]["check_suite_id"] = json!(200);
+    assert_eq!(
+        receipt_case(
+            "--protected-receipt",
+            vec![
+                branch_protection(&[name]),
+                api(passing),
+                api(snapshot()),
+                branch_protection(&[name])
+            ],
+            HEAD,
+            false,
+            &[event],
+        ),
+        (
+            0,
+            format!("PR_WATCH_RESULT pr=42 outcome=green head_sha={HEAD}\n")
         )
     );
 }
@@ -1738,6 +1930,55 @@ fn empty_latest_is_pending_only_in_protected_watch_paths() {
         assert_eq!(code, 2, "{result}");
         assert_eq!(result["error"], "empty latest check set");
         assert_eq!(host.calls().len(), 1);
+    }
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn empty_latest_open_handoff_preserves_branch_and_skips_auto_merge() {
+    let name = "chrono / collection";
+    let mut opening = empty_latest();
+    opening["data"]["repository"]["pullRequest"]["id"] = json!("PR_example");
+    let mut args = open_args();
+    args.extend(["--watch-receipt", "--auto-merge"]);
+    for branch in ["integration/change", "integration/other"] {
+        let mut watched = snapshot();
+        watched["data"]["repository"]["pullRequest"]["headRefName"] = json!(branch);
+        let mut steps = vec![
+            resolve(),
+            list(json!([{"number":42}])),
+            api(opening.clone()),
+            branch_protection(&[name]),
+            api(watched),
+        ];
+        let same_branch = branch == "integration/change";
+        let (code, detail) = if same_branch {
+            steps.push(branch_protection(&[name]));
+            (0, "green")
+        } else {
+            (69, "query-unavailable step=snapshot attempts=1")
+        };
+        let host = Host::new(steps);
+        let actual = host.receipt(&args, false, &[]);
+        let calls = host.calls();
+        assert!(
+            !calls.iter().any(|call| {
+                let args = call["args"].as_array().unwrap();
+                args[0] == "pr" && args[1] == "merge"
+                    || args
+                        .iter()
+                        .any(|arg| arg.as_str().is_some_and(|s| s.contains("mutation(")))
+            }),
+            "{calls:?}"
+        );
+        assert_eq!(
+            actual,
+            (
+                code,
+                format!("42\nPR_WATCH_RESULT pr=42 outcome={detail} head_sha={HEAD}\n")
+            )
+        );
+        assert_eq!(calls.len(), if same_branch { 6 } else { 5 });
     }
 }
 

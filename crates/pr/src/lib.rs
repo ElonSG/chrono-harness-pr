@@ -437,6 +437,7 @@ struct Client {
     budget: Duration,
     no_deadline: bool,
     result: Value,
+    watch_head_branch: Option<(String, String)>,
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -539,6 +540,7 @@ impl Client {
             budget,
             no_deadline: args.no_deadline,
             result,
+            watch_head_branch: None,
         };
         if let Err(err) = reminders::expire(&client.root) {
             client.result["reminder_error"] = json!(err.to_string());
@@ -733,11 +735,11 @@ impl Client {
         let base = self.config.base.clone();
         let required = self.config.required_checks.clone();
         let mut remaining = self.config.output_limit_bytes;
-        let mut fetch = |query: &str, variables: Vec<(&'static str, String)>| {
+        let mut fetch = |client: &mut Self, query: &str, variables: Vec<(&'static str, String)>| {
             if remaining == 0 {
                 return Err("check pages exceed the configured output limit".into());
             }
-            let (value, used) = self.graphql_bounded(&repo, query, variables, remaining)?;
+            let (value, used) = client.graphql_bounded(&repo, query, variables, remaining)?;
             remaining = remaining
                 .checked_sub(used)
                 .ok_or("check pages exceed the configured output limit")?;
@@ -745,13 +747,27 @@ impl Client {
             Ok(value)
         };
         let raw = fetch(
+            self,
             snapshot::QUERY,
             vec![("number", number.to_string()), ("head", head.into())],
         )?;
         let mut parsed = snapshot::pull_request(&raw, &repo, &base, number)?;
         let active = verified_snapshot::pull_request_open(&parsed.state);
-        let allow_empty_latest = active
-            && (args.protected_receipt || (args.watch_receipt && !args.draft && !parsed.draft));
+        let protected =
+            args.protected_receipt || (args.watch_receipt && !args.draft && !parsed.draft);
+        if protected {
+            if parsed.head != parsed.pr_head_oid {
+                return Err("recorded PR head does not match live head".into());
+            }
+            if !branch(&parsed.branch) {
+                return Err("invalid PR head branch".into());
+            }
+            if let Some((repository, branch)) = &self.watch_head_branch {
+                if parsed.head_repository != *repository || parsed.branch != *branch {
+                    return Err("PR head branch mismatch".into());
+                }
+            }
+        }
         let checks = snapshot::evaluate_checks(
             &raw,
             &mut parsed,
@@ -759,9 +775,9 @@ impl Client {
             &required,
             args.allow_conflict,
             args.legacy_receipt,
-            allow_empty_latest,
+            protected,
             &repo,
-            &mut fetch,
+            &mut |query, variables| fetch(self, query, variables),
         );
         if record_pr_observation(active, checks.is_ok()) {
             // A verified terminal PR ends object custody even if this commit's
@@ -783,6 +799,9 @@ impl Client {
             self.result["checks"] = json!([]);
         }
         checks?;
+        if protected && self.watch_head_branch.is_none() {
+            self.watch_head_branch = Some((parsed.head_repository.clone(), parsed.branch.clone()));
+        }
         self.result["checks"] = json!(parsed.checks);
         self.result["outcome"] = json!(parsed.outcome);
         Ok(parsed)
@@ -1009,6 +1028,12 @@ impl Client {
                     return Ok(());
                 }
                 verified_snapshot::AutoMerge::Preserve => return Ok(()),
+                verified_snapshot::AutoMerge::Queue | verified_snapshot::AutoMerge::Request
+                    if parsed.empty_latest =>
+                {
+                    // Publish the PR and let the protected watcher verify the checks.
+                    return Ok(());
+                }
                 verified_snapshot::AutoMerge::Queue => {
                     let protected = self.protected_checks()?;
                     if !self
