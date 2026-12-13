@@ -31,8 +31,8 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "chrono-host-release"
-version = "0.1.20"
-source = "git+https://github.com/chrono-harness/chrono-harness-host-release.git?rev=3186de13610f897901be115574c5b44ee63b6d3f#3186de13610f897901be115574c5b44ee63b6d3f"
+version = "0.1.28"
+source = "git+https://github.com/chrono-harness/chrono-harness-host-release.git?rev=378befb7584745446083f2601e320620472f0119#378befb7584745446083f2601e320620472f0119"
 dependencies = [
  "base64",
  "httpdate",
@@ -78,7 +78,7 @@ checksum = "6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e"
 [[package]]
 name = "copier-release-diagnostics"
 version = "0.1.0"
-source = "git+https://github.com/chrono-harness/chrono-harness-copier.git?rev=f2b7f9d7b21234b9cf10a715730578fe75790724#f2b7f9d7b21234b9cf10a715730578fe75790724"
+source = "git+https://github.com/chrono-harness/chrono-harness-copier.git?rev=f2b14ec755c26fb383b9e9893abb6763709ba765#f2b14ec755c26fb383b9e9893abb6763709ba765"
 dependencies = [
  "pyo3",
  "pyo3-build-config",
