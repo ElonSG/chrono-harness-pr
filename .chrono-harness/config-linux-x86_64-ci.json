@@ -849,7 +849,7 @@
         "relative_to_tool": "rustc",
         "location": "rustc",
         "presence": "present",
-        "sha256": "b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853"
+        "sha256": "4b5fa0c9e8728ad557ac46724cfeee63b8e5849dd3c3e93f9f21ff32967730df"
       },
       {
         "id": "native-rust-driver",
