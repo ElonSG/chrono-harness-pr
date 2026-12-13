@@ -24,7 +24,7 @@ runs:
     - id: judge-workflow
       uses: chrono-harness/chrono-harness-judge-workflow@90fdc4dc5732c2f1370b0e6a4da5aa4d7bf837f4
     - id: component-judge-registration
-      uses: chrono-harness/chrono-harness-judge-registration@72fd5d590486e5092f461a4b55d04a0c96f82d95
+      uses: chrono-harness/chrono-harness-judge-registration@d4273641e62f3a0248a3dc4c88ea8efbb80e0efd
     - id: component-judge-projects
       uses: chrono-harness/chrono-harness-judge-projects@8c9339d0c984f80745b926c1cb3af8c671ee5d9a
     - shell: bash
