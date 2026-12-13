@@ -160,7 +160,7 @@
         "id": "chrono-ci",
         "location": ".chrono-harness/bin/chrono-ci",
         "presence": "present",
-        "sha256": "438782a9baa6ae5ad6634c8128cd452d4ba19d3a8bc6fcb0cc2cf4b19a2368d4"
+        "sha256": "fd9f9f75ede0608f927e0c42d94ebc081d2147567041110877e6ddc26fda744b"
       },
       {
         "id": "chrono-judge-ci",
@@ -1315,7 +1315,7 @@
       "version_argv": [
         "--version"
       ],
-      "expected_version": "chrono-ci 0.1.39"
+      "expected_version": "chrono-ci 0.1.40"
     },
     {
       "id": "chrono-judge-ci",
