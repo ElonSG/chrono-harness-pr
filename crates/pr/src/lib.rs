@@ -437,6 +437,7 @@ struct Client {
     budget: Duration,
     no_deadline: bool,
     result: Value,
+    watch_head_branch: Option<(String, String)>,
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -539,6 +540,7 @@ impl Client {
             budget,
             no_deadline: args.no_deadline,
             result,
+            watch_head_branch: None,
         };
         if let Err(err) = reminders::expire(&client.root) {
             client.result["reminder_error"] = json!(err.to_string());
@@ -733,11 +735,11 @@ impl Client {
         let base = self.config.base.clone();
         let required = self.config.required_checks.clone();
         let mut remaining = self.config.output_limit_bytes;
-        let mut fetch = |query: &str, variables: Vec<(&'static str, String)>| {
+        let mut fetch = |client: &mut Self, query: &str, variables: Vec<(&'static str, String)>| {
             if remaining == 0 {
                 return Err("check pages exceed the configured output limit".into());
             }
-            let (value, used) = self.graphql_bounded(&repo, query, variables, remaining)?;
+            let (value, used) = client.graphql_bounded(&repo, query, variables, remaining)?;
             remaining = remaining
                 .checked_sub(used)
                 .ok_or("check pages exceed the configured output limit")?;
@@ -745,11 +747,27 @@ impl Client {
             Ok(value)
         };
         let raw = fetch(
+            self,
             snapshot::QUERY,
             vec![("number", number.to_string()), ("head", head.into())],
         )?;
         let mut parsed = snapshot::pull_request(&raw, &repo, &base, number)?;
         let active = verified_snapshot::pull_request_open(&parsed.state);
+        let protected =
+            args.protected_receipt || (args.watch_receipt && !args.draft && !parsed.draft);
+        if protected {
+            if parsed.head != parsed.pr_head_oid {
+                return Err("recorded PR head does not match live head".into());
+            }
+            if !branch(&parsed.branch) {
+                return Err("invalid PR head branch".into());
+            }
+            if let Some((repository, branch)) = &self.watch_head_branch {
+                if parsed.head_repository != *repository || parsed.branch != *branch {
+                    return Err("PR head branch mismatch".into());
+                }
+            }
+        }
         let checks = snapshot::evaluate_checks(
             &raw,
             &mut parsed,
@@ -757,8 +775,10 @@ impl Client {
             &required,
             args.allow_conflict,
             args.legacy_receipt,
+            protected,
+            args.auto_merge,
             &repo,
-            &mut fetch,
+            &mut |query, variables| fetch(self, query, variables),
         );
         if record_pr_observation(active, checks.is_ok()) {
             // A verified terminal PR ends object custody even if this commit's
@@ -780,6 +800,9 @@ impl Client {
             self.result["checks"] = json!([]);
         }
         checks?;
+        if protected && self.watch_head_branch.is_none() {
+            self.watch_head_branch = Some((parsed.head_repository.clone(), parsed.branch.clone()));
+        }
         self.result["checks"] = json!(parsed.checks);
         self.result["outcome"] = json!(parsed.outcome);
         Ok(parsed)
@@ -985,10 +1008,12 @@ impl Client {
             args.draft,
             parsed.draft,
         )? {
-            if parsed.mergeable == "CONFLICTING"
-                && parsed.outcome == "failed"
-                && (!args.watch_receipt || parsed.draft)
-            {
+            if args.watch_receipt && !parsed.draft {
+                // The protected watcher reads live requirements before deciding checks or merging.
+                self.result["outcome"] = json!(outcome);
+                return Ok(());
+            }
+            if parsed.mergeable == "CONFLICTING" && parsed.outcome == "failed" {
                 return Ok(());
             }
             match verified_snapshot::open_auto_merge(
@@ -1016,56 +1041,67 @@ impl Client {
                     {
                         return Ok(());
                     }
-                    let id = parsed
-                        .node_id
-                        .as_deref()
-                        .filter(|value| !value.is_empty())
-                        .ok_or("missing PR node ID for auto-merge")?;
-                    let mutation = "mutation($pr:ID!,$head:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$pr,expectedHeadOid:$head,mergeMethod:MERGE}){pullRequest{id headRefOid autoMergeRequest{enabledAt}}}}";
-                    let reply = self.call(
-                        vec![
-                            "api".into(),
-                            "graphql".into(),
-                            "-f".into(),
-                            format!("query={mutation}"),
-                            "-f".into(),
-                            format!("pr={id}"),
-                            "-f".into(),
-                            format!("head={head}"),
-                        ],
-                        &[],
-                    )?;
-                    let pr = &reply["data"]["enablePullRequestAutoMerge"]["pullRequest"];
-                    if pr["id"].as_str() != Some(id)
-                        || pr["headRefOid"].as_str() != Some(head)
-                        || snapshot::field(pr, "/autoMergeRequest/enabledAt")?.is_empty()
-                    {
-                        return Err(
-                            "auto-merge queue receipt does not match requested PR and head".into(),
-                        );
-                    }
-                    self.result["auto_merge_requested"] = json!(true);
+                    self.queue_auto_merge(&parsed, head)?;
                 }
                 verified_snapshot::AutoMerge::Request => {
-                    self.call(
-                        vec![
-                            "pr".into(),
-                            "merge".into(),
-                            number.to_string(),
-                            "--repo".into(),
-                            self.config.repository.clone(),
-                            "--auto".into(),
-                            "--merge".into(),
-                            "--match-head-commit".into(),
-                            head.into(),
-                        ],
-                        &[],
-                    )?;
-                    self.result["auto_merge_requested"] = json!(true);
+                    self.request_auto_merge(number, head)?;
                 }
             }
             self.result["outcome"] = json!(outcome);
         }
+        Ok(())
+    }
+
+    fn queue_auto_merge(&mut self, parsed: &snapshot::Snapshot, head: &str) -> Result<(), String> {
+        if parsed.auto_merge_enabled {
+            return Ok(());
+        }
+        let id = parsed
+            .node_id
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .ok_or("missing PR node ID for auto-merge")?;
+        let mutation = "mutation($pr:ID!,$head:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$pr,expectedHeadOid:$head,mergeMethod:MERGE}){pullRequest{id headRefOid autoMergeRequest{enabledAt}}}}";
+        let reply = self.call(
+            vec![
+                "api".into(),
+                "graphql".into(),
+                "-f".into(),
+                format!("query={mutation}"),
+                "-f".into(),
+                format!("pr={id}"),
+                "-f".into(),
+                format!("head={head}"),
+            ],
+            &[],
+        )?;
+        let pr = &reply["data"]["enablePullRequestAutoMerge"]["pullRequest"];
+        if pr["id"].as_str() != Some(id)
+            || pr["headRefOid"].as_str() != Some(head)
+            || snapshot::field(pr, "/autoMergeRequest/enabledAt")?.is_empty()
+        {
+            return Err("auto-merge queue receipt does not match requested PR and head".into());
+        }
+        self.result["auto_merge_requested"] = json!(true);
+        Ok(())
+    }
+
+    fn request_auto_merge(&mut self, number: u64, head: &str) -> Result<(), String> {
+        self.call(
+            vec![
+                "pr".into(),
+                "merge".into(),
+                number.to_string(),
+                "--repo".into(),
+                self.config.repository.clone(),
+                "--auto".into(),
+                "--merge".into(),
+                "--match-head-commit".into(),
+                head.into(),
+            ],
+            &[],
+        )?;
+        self.result["auto_merge_requested"] = json!(true);
         Ok(())
     }
 
@@ -1166,6 +1202,14 @@ impl Client {
                 complete,
                 &policy_states,
             ) {
+                if args.auto_merge
+                    && self.result["pr_state"] == "OPEN"
+                    && self.result["draft"] == false
+                    && self.result["auto_merge_requested"] != true
+                {
+                    step = "auto-merge";
+                    self.request_auto_merge(args.number()?, expected)?;
+                }
                 ("green", String::new())
             } else if deadline && args.legacy_receipt && head != expected {
                 ("timeout", format!(" observed_head={head}"))
@@ -1336,7 +1380,33 @@ impl Client {
         }
         let number = args.number()?;
         let head = args.get("--head-sha")?;
-        let mut current = self.snapshot(number, head, args)?;
+        let read_snapshot = |client: &mut Self| -> Result<snapshot::Snapshot, String> {
+            let observed = client.snapshot(number, head, args)?;
+            // Protected watch has loaded live requirements and verified the source branch.
+            if args.protected_receipt
+                && client.result["auto_merge_requested"] != true
+                && !observed.auto_merge_enabled
+                && !observed.empty_latest
+                && verified_snapshot::pull_request_open(&observed.state)
+                && observed.mergeable != "CONFLICTING"
+                && matches!(
+                    verified_snapshot::open_auto_merge(
+                        args.auto_merge,
+                        args.draft,
+                        observed.draft,
+                        head,
+                        &observed.head,
+                        &observed.pr_head_oid,
+                        observed.outcome,
+                    ),
+                    verified_snapshot::AutoMerge::Queue
+                )
+            {
+                client.queue_auto_merge(&observed, head)?;
+            }
+            Ok(observed)
+        };
+        let mut current = read_snapshot(self)?;
         let wait_outcome =
             |value| verified_snapshot::receipt_wait_outcome(value, args.legacy_receipt);
         if args.command == "pr-status"
@@ -1364,7 +1434,7 @@ impl Client {
             self.result["receipts"].as_array_mut().unwrap().truncate(1);
             readbacks += 1;
             self.result["notification_readbacks"] = json!(readbacks);
-            let next = self.snapshot(number, head, args)?;
+            let next = read_snapshot(self)?;
             let base_changed = verified_snapshot::report_base_change(
                 &next.state,
                 &current.head,
@@ -1476,7 +1546,8 @@ pub fn run_with_open_number(
                                 " check=mergeability state=CONFLICTING",
                             );
                         }
-                        if client.result["outcome"] == "failed" {
+                        let draft = args.draft || client.result["draft"] == true;
+                        if draft && client.result["outcome"] == "failed" {
                             if let Some(row) =
                                 client.result["checks"].as_array().and_then(|checks| {
                                     checks.iter().find(|row| {
@@ -1500,7 +1571,7 @@ pub fn run_with_open_number(
                                 );
                             }
                         }
-                        if args.draft || client.result["draft"] == true {
+                        if draft {
                             return CliOutput {
                                 exit_code: 0,
                                 stdout: String::new(),
