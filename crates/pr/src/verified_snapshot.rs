@@ -1196,7 +1196,7 @@ pub fn finish_watch_mode(until_terminal: bool, outcome: &str, base_changed: bool
 pub fn remember_pr_event(seen: &mut Vec<String>, key: String) -> (fresh: bool)
     ensures
         fresh == !(exists|i: int| 0 <= i < old(seen)@.len() && (#[trigger] old(seen)@[i])@ == key@),
-        seen@ == (if fresh { old(seen)@.push(key) } else { old(seen)@ }),
+        final(seen)@ == (if fresh { old(seen)@.push(key) } else { old(seen)@ }),
 {
     let mut i = 0;
     while i < seen.len()

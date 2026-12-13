@@ -97,7 +97,7 @@ gh run view 46544716462 --attempt 1 -R the-omega-institute/trureturing \
 
 ## 构建、测试与证明
 
-安装本仓固定的 Rust 工具链和 Verus `0.2026.04.24.f8e1704`，运行 `VERUS=/path/to/verus ./check.sh`。所有测试、命令替身和证明根都位于本仓的 `crates/pr` 产品内。构建发行二进制使用 `cargo build --release --locked --manifest-path crates/pr/Cargo.toml`。
+安装本仓固定的 Rust 工具链和 Verus `0.2026.12.06.d8ac11a`，运行 `VERUS=/path/to/verus ./check.sh`。所有测试、命令替身和证明根都位于本仓的 `crates/pr` 产品内。构建发行二进制使用 `cargo build --release --locked --manifest-path crates/pr/Cargo.toml`。
 
 安装包含离线验收入口的 chrono-pr 后，可在任意工作目录用它检查另一个已安装的版本。两个文件都可复制到没有 Cargo、没有网络的机器。命令在临时目录使用 Rust 的 gh 替身回放 50 个历史场景与 25 个边界场景，每个通过的场景占一行，全部通过后退出 0。
 

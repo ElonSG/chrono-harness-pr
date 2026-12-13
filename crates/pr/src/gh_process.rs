@@ -29,10 +29,10 @@ pub fn append_output(buffer: &mut Vec<u8>, input: &[u8], limit: usize) -> (writt
                 &&& count == if input.len() <= limit as int - old(buffer).len() { input.len() as int }
                     else { limit as int - old(buffer).len() }
                 &&& count <= input.len()
-                &&& buffer@ == old(buffer)@ + input@.take(count as int)
-                &&& buffer.len() <= limit
+                &&& final(buffer)@ == old(buffer)@ + input@.take(count as int)
+                &&& final(buffer).len() <= limit
             },
-            None => buffer@ == old(buffer)@,
+            None => final(buffer)@ == old(buffer)@,
         },
 {
     if buffer.len() > limit || (buffer.len() == limit && !input.is_empty()) {

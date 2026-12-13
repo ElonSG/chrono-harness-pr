@@ -138,7 +138,7 @@ jobs:
       - name: Bootstrap registered tools
         shell: bash
         run: |
-          '/bin/sh' '-ec' '/bin/sh .chrono-harness/ci/install.sh && rustup run --install 1.95.0 rustc --version'
+          '/bin/sh' '-ec' '/bin/sh .chrono-harness/ci/install.sh && rustup run --install 1.100.1 rustc --version'
       - name: Canonical harness check
         shell: bash
         env:
@@ -180,7 +180,7 @@ jobs:
       - name: Bootstrap registered tools
         shell: bash
         run: |
-          '/bin/sh' '-ec' '/bin/sh .chrono-harness/ci/install.sh && rustup run --install 1.95.0 rustc --version'
+          '/bin/sh' '-ec' '/bin/sh .chrono-harness/ci/install.sh && rustup run --install 1.100.1 rustc --version'
       - name: Canonical harness check
         shell: bash
         env:
@@ -215,7 +215,7 @@ jobs:
       - name: Bootstrap registered tools
         shell: bash
         run: |
-          '/bin/sh' '-ec' '/bin/sh .chrono-harness/ci/install.sh && rustup run --install 1.95.0 rustc --version'
+          '/bin/sh' '-ec' '/bin/sh .chrono-harness/ci/install.sh && rustup run --install 1.100.1 rustc --version'
       - name: Canonical harness check
         shell: bash
         env:

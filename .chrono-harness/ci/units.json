@@ -18,7 +18,7 @@
     "bootstrap": [
       "/bin/sh",
       "-ec",
-      "/bin/sh .chrono-harness/ci/install.sh && rustup run --install 1.95.0 rustc --version"
+      "/bin/sh .chrono-harness/ci/install.sh && rustup run --install 1.100.1 rustc --version"
     ],
     "runner": ".chrono-harness/bin/chrono-harness",
     "generator": ".chrono-harness/bin/chrono-ci",
@@ -36,7 +36,7 @@
       "bootstrap": [
         "/bin/sh",
         "-ec",
-        "/bin/sh .chrono-harness/ci/install.sh && rustup run --install 1.95.0 rustc --version"
+        "/bin/sh .chrono-harness/ci/install.sh && rustup run --install 1.100.1 rustc --version"
       ],
       "context_path": ".chrono-harness/state/pr/event.json",
       "artifact_directory": ".chrono-harness/state/pr/"
