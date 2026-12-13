@@ -14,6 +14,7 @@
         "headRef": {"target":{"oid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
         "baseRef": {"target":{"oid":"cccccccccccccccccccccccccccccccccccccccc"}},
         "isDraft": false,
+        "autoMergeRequest": null,
         "headRepository": {"nameWithOwner": "example/host"},
         "mergeCommit": null
       },
