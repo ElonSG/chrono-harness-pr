@@ -416,6 +416,39 @@ fn receipt_interval_validates_without_scheduling_queries() {
     assert_eq!(host.calls().len(), 1);
 }
 
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn protected_polling_rejects_legacy_mode_and_unrepresentable_intervals() {
+    for (mode, interval, error) in [
+        (
+            "--legacy-receipt",
+            "1",
+            "--poll requires --watch-receipt or --protected-receipt",
+        ),
+        (
+            "--protected-receipt",
+            "18446744073709551616",
+            "--interval-seconds requires a positive integer",
+        ),
+    ] {
+        let host = Host::new(vec![]);
+        let (code, result) = host.run(&[
+            "pr-watch",
+            mode,
+            "--poll",
+            "--pr",
+            "42",
+            "--head-sha",
+            HEAD,
+            "--interval-seconds",
+            interval,
+        ]);
+        assert_eq!(code, 2);
+        assert_eq!(result["error"], error);
+        assert!(host.calls().is_empty());
+    }
+}
+
 #[cfg(not(verus_keep_ghost))]
 fn protected_case(steps: Vec<Value>, expected: &str, hold: bool) -> (i32, String) {
     receipt_case("--protected-receipt", steps, expected, hold, &[])
@@ -549,6 +582,160 @@ fn empty_latest_uses_the_native_notification_deadline_and_closed_input() {
         }
         assert_eq!(host.calls().len(), 2);
     }
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn protected_polling_reconciles_empty_latest_without_stdin() {
+    use std::time::{Duration, Instant};
+
+    let name = "chrono / collection";
+    let host = Host::new(vec![
+        branch_protection(&[name]),
+        api(empty_latest()),
+        api(empty_latest()),
+        api(snapshot()),
+        branch_protection(&[name]),
+    ]);
+    let start = Instant::now();
+    assert_eq!(
+        host.receipt(
+            &[
+                "pr-watch",
+                "--protected-receipt",
+                "--poll",
+                "--pr",
+                "42",
+                "--head-sha",
+                HEAD,
+                "--interval-seconds",
+                "1",
+            ],
+            false,
+            &[],
+        ),
+        (
+            0,
+            format!("PR_WATCH_RESULT pr=42 outcome=green head_sha={HEAD}\n")
+        )
+    );
+    assert!(start.elapsed() >= Duration::from_secs(2));
+    let calls = host.calls();
+    assert_eq!(calls.len(), 5);
+    for call in &calls[1..4] {
+        let args = call["args"].as_array().unwrap();
+        assert_eq!(args[1], "graphql");
+        for binding in [
+            "owner=example",
+            "name=host",
+            "number=42",
+            &format!("head={HEAD}"),
+        ] {
+            assert!(args.contains(&json!(binding)), "{args:?}");
+        }
+        assert!(args.iter().any(|arg| {
+            arg.as_str()
+                .is_some_and(|arg| arg.starts_with("query=") && arg.contains("checkType:LATEST"))
+        }));
+    }
+    assert_eq!(calls[0]["args"], calls[4]["args"]);
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn protected_polling_preserves_stale_and_failed_verdicts() {
+    let name = "chrono / collection";
+    let mut stale = snapshot();
+    let pr = &mut stale["data"]["repository"]["pullRequest"];
+    pr["headRefOid"] = json!(OTHER);
+    pr["headRef"]["target"]["oid"] = json!(OTHER);
+    let mut neutral = snapshot();
+    neutral.pointer_mut(CONTEXT_NODES).unwrap()[0]["conclusion"] = json!("NEUTRAL");
+    let mut wrong_pr = snapshot();
+    wrong_pr["data"]["repository"]["pullRequest"]["number"] = json!(43);
+
+    for (readback, final_protection, code, outcome) in [
+        (stale, None, 4, format!("stale observed_head={OTHER}")),
+        (neutral, None, 1, format!("red check={name} state=NEUTRAL")),
+        (
+            wrong_pr,
+            None,
+            69,
+            "query-unavailable step=snapshot attempts=1".to_owned(),
+        ),
+        (
+            snapshot(),
+            Some(branch_protection(&[name, "new required check"])),
+            69,
+            "query-unavailable step=required-set attempts=1".to_owned(),
+        ),
+    ] {
+        let mut steps = vec![
+            branch_protection(&[name]),
+            api(empty_latest()),
+            api(readback),
+        ];
+        steps.extend(final_protection);
+        let expected_calls = steps.len();
+        let host = Host::new(steps);
+        assert_eq!(
+            host.receipt(
+                &[
+                    "pr-watch",
+                    "--protected-receipt",
+                    "--poll",
+                    "--pr",
+                    "42",
+                    "--head-sha",
+                    HEAD,
+                    "--interval-seconds",
+                    "1",
+                ],
+                false,
+                &[],
+            ),
+            (
+                code,
+                format!("PR_WATCH_RESULT pr=42 outcome={outcome} head_sha={HEAD}\n")
+            )
+        );
+        assert_eq!(host.calls().len(), expected_calls);
+    }
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn protected_polling_respects_the_deadline_before_the_next_query() {
+    use std::time::{Duration, Instant};
+
+    let name = "chrono / collection";
+    let host = Host::new(vec![branch_protection(&[name]), api(empty_latest())]);
+    let start = Instant::now();
+    assert_eq!(
+        host.receipt(
+            &[
+                "pr-watch",
+                "--protected-receipt",
+                "--poll",
+                "--pr",
+                "42",
+                "--head-sha",
+                HEAD,
+                "--interval-seconds",
+                "2",
+                "--timeout-seconds",
+                "1",
+            ],
+            false,
+            &[],
+        ),
+        (
+            124,
+            format!("PR_WATCH_RESULT pr=42 outcome=timeout pending=0 missing=1 head_sha={HEAD}\n")
+        )
+    );
+    assert!(start.elapsed() >= Duration::from_secs(1));
+    assert_eq!(host.calls().len(), 2);
 }
 
 #[test]
@@ -1890,22 +2077,31 @@ fn empty_latest_is_pending_only_in_protected_watch_paths() {
         api(snapshot()),
         branch_protection(&[name]),
     ]);
-    let host = Host::new(steps);
-    assert_eq!(
-        host.receipt(&args, false, &[completed_event()]),
-        (
-            0,
-            format!("42\nPR_WATCH_RESULT pr=42 outcome=green head_sha={HEAD}\n")
-        )
-    );
-    assert_eq!(host.calls().len(), 8);
-    assert_eq!(
-        host.calls()
-            .iter()
-            .filter(|call| call["args"][1] == "create")
-            .count(),
-        1
-    );
+    for poll in [false, true] {
+        let mut watch_args = args.clone();
+        let events = if poll {
+            watch_args.extend(["--poll", "--interval-seconds", "1"]);
+            vec![]
+        } else {
+            vec![completed_event()]
+        };
+        let host = Host::new(steps.clone());
+        assert_eq!(
+            host.receipt(&watch_args, false, &events),
+            (
+                0,
+                format!("42\nPR_WATCH_RESULT pr=42 outcome=green head_sha={HEAD}\n")
+            )
+        );
+        assert_eq!(host.calls().len(), 8);
+        assert_eq!(
+            host.calls()
+                .iter()
+                .filter(|call| call["args"][1] == "create")
+                .count(),
+            1
+        );
+    }
 
     let host = Host::new(open_steps());
     let (code, result) = host.run(&open_args());

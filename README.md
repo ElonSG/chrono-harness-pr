@@ -70,6 +70,8 @@ chrono-pr pr-watch --pr 42 --head-sha "$head_sha" --protected-receipt --base dev
 
 `--protected-receipt` 从指定受保护分支读取必需检查，持续消费通知，并在绿色结果前复核检查集合。可用 `--repository`、`--base`、`--timeout-seconds` 和 `--api-timeout-seconds` 指定本次查询。该模式输出单行 `PR_WATCH_RESULT`。全部必需检查成功返回 0，失败或冲突返回 1，关闭或 head 变化返回 4，证据不足、无必需检查或通知输入关闭返回 69，已观察到待定检查后到达通知截止时间返回 124。
 
+`pr-watch --protected-receipt --poll` 和非草稿的 `pr-open --watch-receipt --poll` 在检查待定时定时回读同一 PR 和指定 head，无需连接 stdin。间隔取 `--interval-seconds`、宿主的 `watch_interval_seconds` 或默认的 10 秒，按该顺序取首个已设值。每次回读受 `--timeout-seconds` 和 API 时限约束。绿色结果仍须复核实时必需检查集合。
+
 `pr-watch --legacy-receipt` 供接受 GitHub 中性或跳过结论的旧调用方选择。它在指定 head 上接受 SUCCESS、NEUTRAL 和 SKIPPED，并复核受保护分支的完整必需集合。观察到其他 head 时继续等候匹配通知，使用原截止时间。收到通知后重新读取 GitHub。关闭的通知输入或交互式终端在仍需等待时返回 69，打开的输入在截止时返回 124。
 
 `pr-merge-watch` 等待指定编号的 PR 实际合并。调用方先连接原始 GitHub 通知流，再启动命令。组件先读取该 PR；已合并时返回 0 并给出 `merge_commit`，关闭未合并返回 1。打开的 PR 即使检查全绿也继续等待。匹配的关闭通知触发 GitHub 回读。给出 `--head-sha` 时，推送更新通知也触发回读，提交不符返回 4。通道关闭、超时或回读失败返回 2，JSON 保留错误原因。需要一直等到合并的入口可以传入 `--no-deadline`。它会等待通知流，直到收到相关事件或通道关闭。每次 GitHub 回读仍使用该宿主的 API 时限。

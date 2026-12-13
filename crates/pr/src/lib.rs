@@ -43,7 +43,7 @@ use std::{
 };
 
 #[cfg(not(verus_keep_ghost))]
-const HELP: &str = "chrono-pr contribution-queue --repo ORGANIZATION/REPOSITORY [--pr NUMBER]\nchrono-pr pr-open --head [OWNER:]BRANCH (--head-sha SHA | --resolve-head) (--title TITLE --body-file FILE | --message-file FILE) [--allow-conflict] [--draft] [--auto-merge] [--watch-receipt] [--base BRANCH] [--repository OWNER/REPO] [--timeout-seconds N] [--api-timeout-seconds N] [--interval-seconds N]\nchrono-pr pr-status --pr NUMBER --head-sha SHA [--allow-conflict] [--base BRANCH]\nchrono-pr pr-watch --pr NUMBER --head-sha SHA [--allow-conflict] [--until-terminal] [--protected-receipt | --legacy-receipt] [--base BRANCH] [--repository OWNER/REPO] [--timeout-seconds N] [--api-timeout-seconds N] [--interval-seconds N]\nchrono-pr pr-merge-watch --pr NUMBER [--head-sha SHA] [--repository OWNER/REPO] [--timeout-seconds N | --no-deadline]\nchrono-pr pr-reminders [--host-root ROOT]\nchrono-pr run-watch --run ID [--head-sha SHA]\nAll remote commands: [--host-root ROOT] [--config .chrono-harness/pr.json]\nResults: JSON; exits 0 complete, 1 failed/closed/conflict, 2 unknown/error, 3 pending/changed, 4 stale.\n";
+const HELP: &str = "chrono-pr contribution-queue --repo ORGANIZATION/REPOSITORY [--pr NUMBER]\nchrono-pr pr-open --head [OWNER:]BRANCH (--head-sha SHA | --resolve-head) (--title TITLE --body-file FILE | --message-file FILE) [--allow-conflict] [--draft] [--auto-merge] [--watch-receipt [--poll]] [--base BRANCH] [--repository OWNER/REPO] [--timeout-seconds N] [--api-timeout-seconds N] [--interval-seconds N]\nchrono-pr pr-status --pr NUMBER --head-sha SHA [--allow-conflict] [--base BRANCH]\nchrono-pr pr-watch --pr NUMBER --head-sha SHA [--allow-conflict] [--until-terminal] [--protected-receipt [--poll] | --legacy-receipt] [--base BRANCH] [--repository OWNER/REPO] [--timeout-seconds N] [--api-timeout-seconds N] [--interval-seconds N]\nchrono-pr pr-merge-watch --pr NUMBER [--head-sha SHA] [--repository OWNER/REPO] [--timeout-seconds N | --no-deadline]\nchrono-pr pr-reminders [--host-root ROOT]\nchrono-pr run-watch --run ID [--head-sha SHA]\nAll remote commands: [--host-root ROOT] [--config .chrono-harness/pr.json]\nResults: JSON; exits 0 complete, 1 failed/closed/conflict, 2 unknown/error, 3 pending/changed, 4 stale.\n";
 
 #[cfg(not(verus_keep_ghost))]
 #[derive(Deserialize)]
@@ -126,6 +126,7 @@ struct Args {
     no_deadline: bool,
     protected_receipt: bool,
     legacy_receipt: bool,
+    poll: bool,
 }
 #[cfg(not(verus_keep_ghost))]
 impl Args {
@@ -158,6 +159,7 @@ impl Args {
             no_deadline: false,
             protected_receipt: false,
             legacy_receipt: false,
+            poll: false,
         };
         let mut index = 1;
         while index < raw.len() {
@@ -185,6 +187,14 @@ impl Args {
                 }
                 result.protected_receipt = true;
                 result.legacy_receipt = flag == "--legacy-receipt";
+                index += 1;
+                continue;
+            }
+            if flag == "--poll" && matches!(command, "pr-open" | "pr-watch") {
+                if result.poll {
+                    return Err("duplicate --poll".into());
+                }
+                result.poll = true;
                 index += 1;
                 continue;
             }
@@ -263,9 +273,15 @@ impl Args {
             }
             index += 2;
         }
+        if result.poll
+            && !(result.watch_receipt || (result.protected_receipt && !result.legacy_receipt))
+        {
+            return Err("--poll requires --watch-receipt or --protected-receipt".into());
+        }
         if let Some(interval) = result.values.get("--interval-seconds") {
             if !matches!(interval.as_bytes().first(), Some(b'1'..=b'9'))
                 || !interval.bytes().all(|b| b.is_ascii_digit())
+                || (result.poll && interval.parse::<u64>().is_err())
             {
                 return Err("--interval-seconds requires a positive integer".into());
             }
@@ -1413,6 +1429,30 @@ impl Client {
             || !verified_snapshot::wait_for_pr(wait_outcome(current.outcome))
         {
             return Ok(());
+        }
+        if args.poll {
+            let interval = args
+                .values
+                .get("--interval-seconds")
+                .map(|value| value.parse::<u64>())
+                .transpose()
+                .map_err(|_| "invalid poll interval")?
+                .or(self.config.watch_interval_seconds)
+                .unwrap_or(10);
+            let interval = Duration::from_secs(interval);
+            loop {
+                let remaining = self.budget.saturating_sub(self.started.elapsed());
+                std::thread::sleep(interval.min(remaining));
+                if self.started.elapsed() >= self.budget {
+                    self.result["notification_deadline_reached"] = json!(true);
+                    return Ok(());
+                }
+                self.result["receipts"].as_array_mut().unwrap().truncate(1);
+                let next = read_snapshot(self)?;
+                if !verified_snapshot::wait_for_pr(wait_outcome(next.outcome)) {
+                    return Ok(());
+                }
+            }
         }
         let mut frames = notification::Frames::stdin(
             Some(self.started + self.budget),
