@@ -8,7 +8,7 @@
     {
       "command": "chrono-ci",
       "repository": "chrono-harness/chrono-harness-ci",
-      "selector": "v0.1.40-alpha.2"
+      "selector": "v0.1.40"
     },
     {
       "command": "chrono-diagnostics",
@@ -88,7 +88,7 @@
     {
       "command": "chrono-pr",
       "repository": "chrono-harness/chrono-harness-pr",
-      "selector": "v0.1.34"
+      "selector": "v0.1.35"
     },
     {
       "command": "chrono-test-git",
