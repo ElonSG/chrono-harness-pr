@@ -2452,6 +2452,11 @@
     },
     {
       "kind": "test-execution",
+      "from": "input:proof-verus-launcher",
+      "to": "test:pr-tests"
+    },
+    {
+      "kind": "test-execution",
       "from": "environment:PATH",
       "to": "test:pr-tests"
     },

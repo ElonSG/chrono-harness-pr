@@ -167,6 +167,12 @@
         "location": ".chrono-harness/bin/chrono-host-bootstrap",
         "presence": "present",
         "sha256": "f27909b4b3a0b1d66abecce5bfa2542b89f4da2faeed6efcf81fd2dd0192b88a"
+      },
+      {
+        "id": "proof-verus-launcher",
+        "location": ".chrono-harness/bin/verus",
+        "presence": "present",
+        "sha256": "f354b71ad913747eb83da0667957e92d406c9e8ad89e3de934403bf5702c49b3"
       }
     ]
   },
@@ -302,7 +308,8 @@
           "tool:verus",
           "environment:PATH",
           "environment:RUSTUP_HOME",
-          "environment:RUSTUP_TOOLCHAIN"
+          "environment:RUSTUP_TOOLCHAIN",
+          "input:proof-verus-launcher"
         ]
       },
       {
@@ -313,7 +320,8 @@
           "tool:verus",
           "environment:PATH",
           "environment:RUSTUP_HOME",
-          "environment:RUSTUP_TOOLCHAIN"
+          "environment:RUSTUP_TOOLCHAIN",
+          "input:proof-verus-launcher"
         ]
       },
       {
@@ -505,7 +513,20 @@
       "program": "/bin/bash",
       "resolution": "PATH-once",
       "version_argv": [
-        "--version"
+        "-c",
+        "printf \"%s.%s.%s\\n\" \"${BASH_VERSINFO[0]}\" \"${BASH_VERSINFO[1]}\" \"${BASH_VERSINFO[2]}\""
+      ],
+      "version_requirements": [
+        {
+          "consumer": "pr.owner-check",
+          "feature": "set -o pipefail",
+          "minimum": "3.0.0"
+        },
+        {
+          "consumer": "pr.linux-process-group",
+          "feature": "set -o pipefail",
+          "minimum": "3.0.0"
+        }
       ]
     },
     {
@@ -527,7 +548,7 @@
     },
     {
       "id": "rustc",
-      "program": ".chrono-harness/bin/rustc",
+      "program": "rustc",
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
