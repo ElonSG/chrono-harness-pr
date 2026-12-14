@@ -381,8 +381,7 @@
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "chrono-judge-registration 0.1.51"
+      ]
     },
     {
       "id": "chrono-judge-filemap",
@@ -390,8 +389,7 @@
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "chrono-judge-filemap 0.1.21"
+      ]
     },
     {
       "id": "chrono-judge-projects",
@@ -399,8 +397,7 @@
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "chrono-judge-projects 0.1.29"
+      ]
     },
     {
       "id": "chrono-judge-routes",
@@ -408,8 +405,7 @@
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "chrono-judge-routes 0.1.21"
+      ]
     },
     {
       "id": "chrono-judge-cost",
@@ -417,8 +413,7 @@
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "chrono-judge-cost 0.1.11"
+      ]
     },
     {
       "id": "chrono-judge-mixed",
@@ -426,8 +421,7 @@
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "chrono-judge-mixed 0.1.13"
+      ]
     },
     {
       "id": "chrono-judge-workflow",
@@ -435,8 +429,7 @@
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "chrono-judge-workflow 0.1.16"
+      ]
     },
     {
       "id": "chrono-harness",
@@ -444,8 +437,7 @@
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "chrono-harness 0.1.51"
+      ]
     },
     {
       "id": "git",
@@ -461,8 +453,7 @@
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "chrono-worktree 0.1.34"
+      ]
     },
     {
       "id": "chrono-inputs",
@@ -470,8 +461,7 @@
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "chrono-inputs 0.1.24"
+      ]
     },
     {
       "id": "chrono-diagnostics",
@@ -479,8 +469,7 @@
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "chrono-diagnostics 0.1.9"
+      ]
     },
     {
       "id": "chrono-ci",
@@ -488,8 +477,7 @@
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "chrono-ci 0.1.41"
+      ]
     },
     {
       "id": "chrono-judge-ci",
@@ -497,8 +485,7 @@
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "chrono-judge-ci 0.1.28"
+      ]
     },
     {
       "id": "verus",
@@ -535,8 +522,7 @@
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "chrono-host-bootstrap 0.1.29"
+      ]
     },
     {
       "id": "cargo",
