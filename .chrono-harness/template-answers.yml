@@ -86,19 +86,11 @@ project_guide: ''
 publisher_workflow: Release
 release_plan:
     binary: chrono-pr
-    build: .chrono-harness/build-release.sh
+    build:
+        cargo_manifest: crates/pr/Cargo.toml
     check:
         file: check.yml
         name: check
-    consumer:
-        branch: dev
-        jobs:
-        - macos-aarch64
-        - linux-x86_64
-        pin: .config/mise/conf.d/chrono-harness.toml
-        repository: chrono-harness/chrono-harness-example
-        step: Read the landed pull request with the installed release
-        workflow: pr-adoption.yml
     dependabot_pin: true
     kind: binary
     version: 0.1.35
