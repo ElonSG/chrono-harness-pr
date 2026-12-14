@@ -16,6 +16,13 @@ use verus_builtin_macros::verus;
 use vstd::prelude::*;
 
 verus! {
+fn stdin_end(received: bool, partial: bool) -> (reason: &'static str)
+    ensures reason@ == (if partial { "incomplete_event"@ }
+        else if received { "stream_ended"@ } else { "no_events"@ }),
+{
+    if partial { "incomplete_event" } else if received { "stream_ended" } else { "no_events" }
+}
+
 /// Zero monotonic time remaining is the only deadline observation. A poll timeout
 /// wakes the reader to check the clock again, including when the wait was capped.
 pub fn poll_timeout(remaining_ns: u128) -> (timeout: Option<i32>)
@@ -99,6 +106,7 @@ pub fn frame_part(bytes: &[u8], retained: usize, limit: usize) -> (part: FramePa
 #[cfg(not(verus_keep_ghost))]
 pub(crate) struct Frames {
     input: BufReader<File>,
+    received_event: bool,
     deadline: Option<Instant>,
     limit: usize,
 }
@@ -116,6 +124,7 @@ impl Frames {
             .map_err(|e| e.to_string())?;
         Ok(Self {
             input: BufReader::new(File::from(fd)),
+            received_event: false,
             deadline,
             limit,
         })
@@ -158,7 +167,13 @@ impl Frames {
             };
             let (consumed, complete) = match frame_part(bytes, frame.len(), self.limit) {
                 FramePart::EndOfStream => {
-                    return Err("notification channel closed before a complete frame".into());
+                    let reason = stdin_end(self.received_event, !frame.is_empty());
+                    receipt["notification_input"] = Value::String(reason.into());
+                    return Err(match reason {
+                        "incomplete_event" => "stdin closed inside a GitHub notification before the terminating newline",
+                        "stream_ended" => "GitHub notification stream on stdin ended while waiting",
+                        _ => "no GitHub notifications on stdin; connect a JSONL stream or use run-watch --run ID --head-sha SHA for a known Actions run",
+                    }.into());
                 }
                 FramePart::AboveLimit => {
                     return Err(format!(
@@ -177,6 +192,7 @@ impl Frames {
             };
             self.input.consume(consumed);
             if complete {
+                self.received_event = true;
                 return crate::snapshot::response(&frame);
             }
         }

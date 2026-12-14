@@ -43,7 +43,7 @@ use std::{
 };
 
 #[cfg(not(verus_keep_ghost))]
-const HELP: &str = "chrono-pr contribution-queue --repo ORGANIZATION/REPOSITORY [--pr NUMBER]\nchrono-pr pr-open --head [OWNER:]BRANCH (--head-sha SHA | --resolve-head) (--title TITLE --body-file FILE | --message-file FILE) [--allow-conflict] [--draft] [--auto-merge] [--watch-receipt] [--base BRANCH] [--repository OWNER/REPO] [--timeout-seconds N] [--api-timeout-seconds N] [--interval-seconds N]\nchrono-pr pr-status --pr NUMBER --head-sha SHA [--allow-conflict] [--base BRANCH]\nchrono-pr pr-watch --pr NUMBER --head-sha SHA [--allow-conflict] [--until-terminal] [--protected-receipt | --legacy-receipt] [--base BRANCH] [--repository OWNER/REPO] [--timeout-seconds N] [--api-timeout-seconds N] [--interval-seconds N]\nchrono-pr pr-merge-watch --pr NUMBER [--head-sha SHA] [--repository OWNER/REPO] [--timeout-seconds N | --no-deadline]\nchrono-pr pr-reminders [--host-root ROOT]\nchrono-pr run-watch --run ID [--head-sha SHA]\nAll remote commands: [--host-root ROOT] [--config .chrono-harness/pr.json]\nResults: JSON; exits 0 complete, 1 failed/closed/conflict, 2 unknown/error, 3 pending/changed, 4 stale.\n";
+const HELP: &str = "chrono-pr contribution-queue --repo ORGANIZATION/REPOSITORY [--pr NUMBER]\nchrono-pr pr-open --head [OWNER:]BRANCH (--head-sha SHA | --resolve-head) (--title TITLE --body-file FILE | --message-file FILE) [--allow-conflict] [--draft] [--auto-merge] [--watch-receipt] [--base BRANCH] [--repository OWNER/REPO] [--timeout-seconds N] [--api-timeout-seconds N] [--interval-seconds N]\nchrono-pr pr-status --pr NUMBER --head-sha SHA [--allow-conflict] [--base BRANCH]\nchrono-pr pr-watch --pr NUMBER --head-sha SHA [--run ID] [--allow-conflict] [--until-terminal] [--protected-receipt | --legacy-receipt] [--base BRANCH] [--repository OWNER/REPO] [--timeout-seconds N] [--api-timeout-seconds N] [--interval-seconds N]\nchrono-pr pr-merge-watch --pr NUMBER [--head-sha SHA] [--repository OWNER/REPO] [--timeout-seconds N | --no-deadline]\nchrono-pr pr-reminders [--host-root ROOT]\nchrono-pr run-watch --run ID [--head-sha SHA]\nPending pr-watch needs a GitHub JSONL event stream on stdin or --run ID for one Actions run.\nAll remote commands: [--host-root ROOT] [--config .chrono-harness/pr.json]\nResults: JSON; exits 0 complete, 1 failed/closed/conflict, 2 unknown/error, 3 pending/changed, 4 stale.\n";
 
 #[cfg(not(verus_keep_ghost))]
 #[derive(Deserialize)]
@@ -241,6 +241,7 @@ impl Args {
             } else {
                 &[
                     "--pr",
+                    "--run",
                     "--base",
                     "--repository",
                     "--timeout-seconds",
@@ -268,6 +269,15 @@ impl Args {
                 || !interval.bytes().all(|b| b.is_ascii_digit())
             {
                 return Err("--interval-seconds requires a positive integer".into());
+            }
+        }
+        if command == "pr-watch" && result.values.contains_key("--run") {
+            result.run_id()?;
+            if result.protected_receipt
+                || result.until_terminal
+                || result.values.contains_key("--interval-seconds")
+            {
+                return Err("--run selects one run using the configured interval; incompatible with receipt modes, --until-terminal and --interval-seconds".into());
             }
         }
         if command == "run-watch" {
@@ -1373,6 +1383,7 @@ impl Client {
                 self,
                 args.run_id()?,
                 args.values.get("--head-sha").map(String::as_str),
+                None,
             );
         }
         if args.command == "pr-open" {
@@ -1412,6 +1423,12 @@ impl Client {
         if args.command == "pr-status"
             || !verified_snapshot::wait_for_pr(wait_outcome(current.outcome))
         {
+            return Ok(());
+        }
+        if args.values.contains_key("--run") {
+            // A completed run only wakes the reader. The PR can still be pending.
+            run_watch::watch(self, args.run_id()?, Some(head), Some(&current.branch))?;
+            read_snapshot(self)?;
             return Ok(());
         }
         let mut frames = notification::Frames::stdin(

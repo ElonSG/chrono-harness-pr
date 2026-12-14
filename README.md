@@ -30,6 +30,7 @@ chrono-pr pr-open --head my-branch --head-sha "$head_sha" --title "$title" --bod
 chrono-pr pr-open --head my-branch --resolve-head --message-file message.md
 chrono-pr pr-status --pr 42 --head-sha "$head_sha"
 chrono-pr pr-status --pr 42 --head-sha "$head_sha" --base integration/topic
+chrono-pr pr-watch --pr 42 --head-sha "$head_sha" --run "$run_id"
 chrono-pr contribution-queue --repo ORGANIZATION/REPOSITORY
 chrono-pr contribution-queue --repo ORGANIZATION/REPOSITORY --pr 42
 chrono-pr pr-watch --pr 42 --head-sha "$head_sha" < completion.jsonl
@@ -77,6 +78,14 @@ chrono-pr pr-watch --pr 42 --head-sha "$head_sha" --protected-receipt --base dev
 `pr-watch --until-terminal` 在中间读数仍为 pending 时保留同一通知流和截止时间，继续等下一个匹配事件。已读到终态、head 变化、无法判定的结果或通知失败时返回。缺省模式可在观察到进展后返回。
 
 旧预览版 v0.1.0-alpha.1 使用 v2 配置与操作账本。升级时将配置改为 v3，删除 `state_directory`、`state_producer`，重新查询指定 PR。旧预览版及其原校验文件仍可从对应标签取得。
+
+### 只有 Actions 运行编号时等待 PR 检查
+
+没有接入事件流时，普通 JSON 调用方可以给 `pr-watch` 指定 `--run ID`。从该 PR 对应的 Actions 运行链接获取编号。首次读取已得到 PR 终态时直接返回。待定时，复用下文的运行等待器核对仓库、运行编号、pull_request 事件、来源分支与期望提交，在同一时限内最多调用一次 `gh run watch`，按原尝试次数核对结束结果。
+
+匹配的运行结束后，命令重新读取原 PR 的必需检查。JSON 的 `run` 保留运行观察，`outcome` 给出 PR 结论。其余检查尚未结束时返回 pending（退出 3），提交变化返回 stale（退出 4）。如果指定运行不匹配或等待中断，返回 unknown（退出 2）。此模式使用宿主的 `watch_interval_seconds`，不读标准输入，不与 `--until-terminal`、两种回执模式或 `--interval-seconds` 混用。
+
+使用事件流时，`notification_input` 区分没有收到任何事件就关闭的 `no_events`、收过完整事件后结束的 `stream_ended` 和最后一条通知未换行的 `incomplete_event`。这些诊断保留原 PR 的检查观察，不能推断 GitHub 已断线。
 
 ### 在本地查看 GitHub Actions 运行结果
 
