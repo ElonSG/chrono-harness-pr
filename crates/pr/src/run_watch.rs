@@ -34,6 +34,13 @@ pub(crate) struct Job {
 }
 
 verus! {
+fn matches_pr_run(event: &str, branch: &str, expected_branch: &str, head: &str, expected_head: &str)
+    -> (valid: bool)
+    ensures valid == (event@ == "pull_request"@ && branch@ == expected_branch@ && head@ == expected_head@),
+{
+    same_text(event, "pull_request") && same_text(branch, expected_branch) && same_text(head, expected_head)
+}
+
 impl Job {
     pub(crate) closed spec fn id(&self) -> u64 { self.database_id }
 }
@@ -146,22 +153,42 @@ fn read(client: &mut Client, id: u64, attempt: Option<u64>) -> Result<Run, Strin
 }
 
 #[cfg(not(verus_keep_ghost))]
-fn record(client: &mut Client, run: &Run, head: &str) -> Result<&'static str, String> {
-    client.result["observed_head"] = json!(run.head_sha);
+fn record(
+    client: &mut Client,
+    run: &Run,
+    head: &str,
+    pr_branch: Option<&str>,
+) -> Result<&'static str, String> {
     client.result["run"] = json!(run);
+    if let Some(branch) = pr_branch {
+        if !matches_pr_run(&run.event, &run.head_branch, branch, &run.head_sha, head) {
+            return Err(
+                "Actions run does not match the pull request event, branch and head".into(),
+            );
+        }
+    } else {
+        client.result["observed_head"] = json!(run.head_sha);
+    }
     let outcome =
         verified_snapshot::workflow_outcome(&run.status, &run.conclusion, &run.head_sha, head)?;
-    client.result["outcome"] = json!(outcome);
+    if pr_branch.is_none() {
+        client.result["outcome"] = json!(outcome);
+    }
     Ok(outcome)
 }
 
 #[cfg(not(verus_keep_ghost))]
-pub(crate) fn watch(client: &mut Client, id: u64, expected: Option<&str>) -> Result<(), String> {
+pub(crate) fn watch(
+    client: &mut Client,
+    id: u64,
+    expected: Option<&str>,
+    pr_branch: Option<&str>,
+) -> Result<(), String> {
     client.result["run_id"] = json!(id);
     let initial = read(client, id, None)?;
     let head = expected.unwrap_or(&initial.head_sha);
     client.result["expected_head"] = json!(head);
-    if record(client, &initial, head)? == "pending" {
+    if record(client, &initial, head, pr_branch)? == "pending" {
         client.call(
             vec![
                 "run".into(),
@@ -180,7 +207,7 @@ pub(crate) fn watch(client: &mut Client, id: u64, expected: Option<&str>) -> Res
             &[],
         )?;
         let finished = read(client, id, Some(initial.attempt))?;
-        if record(client, &finished, head)? == "pending" {
+        if record(client, &finished, head, pr_branch)? == "pending" {
             return Err("gh run watch ended before GitHub confirmed completion".into());
         }
     }
