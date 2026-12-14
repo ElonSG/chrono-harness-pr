@@ -158,11 +158,12 @@ fn protected_receipt_green_binds_head_and_all_required_states() {
         reveal_strlit("passed"); reveal_strlit("head"); reveal_strlit("other");
         reveal_strlit("SUCCESS"); reveal_strlit("SKIPPED"); reveal_strlit("green");
         reveal_strlit("red"); reveal_strlit("stale"); reveal_strlit("closed");
-        reveal_strlit("query-unavailable"); reveal_strlit("timeout");
+        reveal_strlit("query-unavailable"); reveal_strlit("timeout"); reveal_strlit("pending");
         assert("head"@.len() == 4 && "other"@.len() == 5);
         assert("SUCCESS"@[1] == 'U' && "SKIPPED"@[1] == 'K');
         assert("green"@.len() == 5 && "red"@.len() == 3 && "closed"@.len() == 6);
         assert("stale"@.len() == 5 && "query-unavailable"@.len() == 17 && "timeout"@.len() == 7);
+        assert("pending"@.len() == 7 && "pending"@[0] == 'p' && "timeout"@[0] == 't');
     }
     let neutral = [policy::receipt_state("NEUTRAL", true)];
     let skipped_legacy = [policy::receipt_state("SKIPPED", true)];
@@ -190,6 +191,7 @@ fn protected_receipt_green_binds_head_and_all_required_states() {
     expect_snapshot_true(!policy::watch_green("passed","head","head",false,&success));
     expect_snapshot_true(!policy::watch_green("passed","head","head",true,&skipped));
     expect_snapshot_true(policy::watch_receipt_exit("closed") == 4);
+    expect_snapshot_true(policy::watch_receipt_exit("pending") == 3);
     expect_snapshot_true(policy::watch_receipt_exit("query-unavailable") == 69);
     expect_snapshot_true(policy::watch_receipt_exit("timeout") == 124);
 }

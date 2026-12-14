@@ -95,6 +95,11 @@ pub fn frame_part(bytes: &[u8], retained: usize, limit: usize) -> (part: FramePa
 }
 }
 
+#[cfg(not(verus_keep_ghost))]
+pub(crate) const STREAM_REQUIRED: &str = "watch requires a GitHub notification stream on stdin";
+#[cfg(not(verus_keep_ghost))]
+pub(crate) const STREAM_CLOSED: &str = "notification channel closed before a complete frame";
+
 /// Keep the unread suffix when a single pipe write contains several deliveries.
 #[cfg(not(verus_keep_ghost))]
 pub(crate) struct Frames {
@@ -105,23 +110,23 @@ pub(crate) struct Frames {
 
 #[cfg(not(verus_keep_ghost))]
 impl Frames {
-    pub(crate) fn stdin(deadline: Option<Instant>, limit: usize) -> Result<Self, String> {
+    pub(crate) fn stdin(deadline: Option<Instant>, limit: usize) -> Result<Option<Self>, String> {
         let stdin = io::stdin();
         if stdin.is_terminal() {
-            return Err("watch requires a GitHub notification stream on stdin".into());
+            return Ok(None);
         }
         let fd = stdin
             .as_fd()
             .try_clone_to_owned()
             .map_err(|e| e.to_string())?;
-        Ok(Self {
+        Ok(Some(Self {
             input: BufReader::new(File::from(fd)),
             deadline,
             limit,
-        })
+        }))
     }
 
-    pub(crate) fn next(&mut self, receipt: &mut Value) -> Result<Value, String> {
+    pub(crate) fn next(&mut self, receipt: &mut Value) -> Result<Option<Value>, String> {
         let mut frame = Vec::new();
         loop {
             let remaining = self.deadline.map(|deadline| {
@@ -157,9 +162,8 @@ impl Frames {
                 Err(error) => return Err(error.to_string()),
             };
             let (consumed, complete) = match frame_part(bytes, frame.len(), self.limit) {
-                FramePart::EndOfStream => {
-                    return Err("notification channel closed before a complete frame".into());
-                }
+                FramePart::EndOfStream if frame.is_empty() => return Ok(None),
+                FramePart::EndOfStream => return Err(STREAM_CLOSED.into()),
                 FramePart::AboveLimit => {
                     return Err(format!(
                         "completion notification exceeds output_limit_bytes={}",
@@ -177,7 +181,7 @@ impl Frames {
             };
             self.input.consume(consumed);
             if complete {
-                return crate::snapshot::response(&frame);
+                return crate::snapshot::response(&frame).map(Some);
             }
         }
     }

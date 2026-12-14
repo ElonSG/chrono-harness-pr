@@ -418,35 +418,20 @@ fn receipt_interval_validates_without_scheduling_queries() {
 
 #[test]
 #[cfg(not(verus_keep_ghost))]
-fn protected_polling_rejects_legacy_mode_and_unrepresentable_intervals() {
-    for (mode, interval, error) in [
-        (
-            "--legacy-receipt",
-            "1",
-            "--poll requires --watch-receipt or --protected-receipt",
-        ),
-        (
-            "--protected-receipt",
-            "18446744073709551616",
-            "--interval-seconds requires a positive integer",
-        ),
-    ] {
-        let host = Host::new(vec![]);
-        let (code, result) = host.run(&[
-            "pr-watch",
-            mode,
-            "--poll",
-            "--pr",
-            "42",
-            "--head-sha",
-            HEAD,
-            "--interval-seconds",
-            interval,
-        ]);
-        assert_eq!(code, 2);
-        assert_eq!(result["error"], error);
-        assert!(host.calls().is_empty());
-    }
+fn protected_watch_rejects_the_poll_option() {
+    let host = Host::new(vec![]);
+    let (code, result) = host.run(&[
+        "pr-watch",
+        "--protected-receipt",
+        "--poll",
+        "--pr",
+        "42",
+        "--head-sha",
+        HEAD,
+    ]);
+    assert_eq!(code, 2);
+    assert_eq!(result["error"], "unknown option --poll");
+    assert!(host.calls().is_empty());
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -553,7 +538,11 @@ fn empty_latest_uses_the_native_notification_deadline_and_closed_input() {
     }));
     for (hold, code, outcome) in [
         (true, 124, "timeout pending=0 missing=1"),
-        (false, 69, "query-unavailable step=snapshot attempts=1"),
+        (
+            false,
+            3,
+            "pending pending=0 missing=1 reason=no-notification-source",
+        ),
     ] {
         let host = Host::new(vec![branch_protection(&[name]), api(incomplete.clone())]);
         let start = Instant::now();
@@ -586,24 +575,22 @@ fn empty_latest_uses_the_native_notification_deadline_and_closed_input() {
 
 #[test]
 #[cfg(not(verus_keep_ghost))]
-fn protected_polling_reconciles_empty_latest_without_stdin() {
-    use std::time::{Duration, Instant};
-
+fn protected_watch_reads_the_pinned_snapshot_after_matching_completion() {
     let name = "chrono / collection";
     let host = Host::new(vec![
         branch_protection(&[name]),
         api(empty_latest()),
-        api(empty_latest()),
         api(snapshot()),
         branch_protection(&[name]),
     ]);
-    let start = Instant::now();
+    let matching = completed_event();
+    let mut unrelated = matching.clone();
+    unrelated["workflow_run"]["pull_requests"][0]["number"] = json!(43);
     assert_eq!(
         host.receipt(
             &[
                 "pr-watch",
                 "--protected-receipt",
-                "--poll",
                 "--pr",
                 "42",
                 "--head-sha",
@@ -612,17 +599,16 @@ fn protected_polling_reconciles_empty_latest_without_stdin() {
                 "1",
             ],
             false,
-            &[],
+            &[unrelated, matching],
         ),
         (
             0,
             format!("PR_WATCH_RESULT pr=42 outcome=green head_sha={HEAD}\n")
         )
     );
-    assert!(start.elapsed() >= Duration::from_secs(2));
     let calls = host.calls();
-    assert_eq!(calls.len(), 5);
-    for call in &calls[1..4] {
+    assert_eq!(calls.len(), 4);
+    for call in &calls[1..3] {
         let args = call["args"].as_array().unwrap();
         assert_eq!(args[1], "graphql");
         for binding in [
@@ -638,12 +624,12 @@ fn protected_polling_reconciles_empty_latest_without_stdin() {
                 .is_some_and(|arg| arg.starts_with("query=") && arg.contains("checkType:LATEST"))
         }));
     }
-    assert_eq!(calls[0]["args"], calls[4]["args"]);
+    assert_eq!(calls[0]["args"], calls[3]["args"]);
 }
 
 #[test]
 #[cfg(not(verus_keep_ghost))]
-fn protected_polling_preserves_stale_and_failed_verdicts() {
+fn protected_readback_preserves_stale_and_failed_verdicts() {
     let name = "chrono / collection";
     let mut stale = snapshot();
     let pr = &mut stale["data"]["repository"]["pullRequest"];
@@ -683,7 +669,6 @@ fn protected_polling_preserves_stale_and_failed_verdicts() {
                 &[
                     "pr-watch",
                     "--protected-receipt",
-                    "--poll",
                     "--pr",
                     "42",
                     "--head-sha",
@@ -692,7 +677,7 @@ fn protected_polling_preserves_stale_and_failed_verdicts() {
                     "1",
                 ],
                 false,
-                &[],
+                &[completed_event()],
             ),
             (
                 code,
@@ -705,36 +690,35 @@ fn protected_polling_preserves_stale_and_failed_verdicts() {
 
 #[test]
 #[cfg(not(verus_keep_ghost))]
-fn protected_polling_respects_the_deadline_before_the_next_query() {
-    use std::time::{Duration, Instant};
-
+fn protected_watch_does_not_read_back_after_an_unrelated_event() {
     let name = "chrono / collection";
-    let host = Host::new(vec![branch_protection(&[name]), api(empty_latest())]);
-    let start = Instant::now();
+    let host = Host::new(vec![
+        branch_protection(&[name]),
+        api(empty_latest()),
+        api(snapshot()),
+    ]);
+    let mut unrelated = completed_event();
+    unrelated["workflow_run"]["pull_requests"][0]["number"] = json!(43);
     assert_eq!(
         host.receipt(
             &[
                 "pr-watch",
                 "--protected-receipt",
-                "--poll",
                 "--pr",
                 "42",
                 "--head-sha",
                 HEAD,
-                "--interval-seconds",
-                "2",
-                "--timeout-seconds",
-                "1",
             ],
             false,
-            &[],
+            &[unrelated],
         ),
         (
-            124,
-            format!("PR_WATCH_RESULT pr=42 outcome=timeout pending=0 missing=1 head_sha={HEAD}\n")
+            69,
+            format!(
+                "PR_WATCH_RESULT pr=42 outcome=query-unavailable step=snapshot attempts=1 head_sha={HEAD}\n"
+            )
         )
     );
-    assert!(start.elapsed() >= Duration::from_secs(1));
     assert_eq!(host.calls().len(), 2);
 }
 
@@ -1095,8 +1079,8 @@ fn protected_receipt_uses_live_protection_and_reports_transport_separately() {
         vec![protection(), api(pending())],
         HEAD,
         false,
-        69,
-        "query-unavailable step=snapshot attempts=1",
+        3,
+        "pending pending=1 missing=0 reason=no-notification-source",
     );
     terminal(
         vec![branch_protection(&["missing"]), api(snapshot())],
@@ -2077,23 +2061,30 @@ fn empty_latest_is_pending_only_in_protected_watch_paths() {
         api(snapshot()),
         branch_protection(&[name]),
     ]);
-    for poll in [false, true] {
-        let mut watch_args = args.clone();
-        let events = if poll {
-            watch_args.extend(["--poll", "--interval-seconds", "1"]);
-            vec![]
-        } else {
-            vec![completed_event()]
-        };
+    for (events, code, outcome, calls) in [
+        (vec![completed_event()], 0, "green", 8),
+        (
+            vec![],
+            3,
+            "pending pending=0 missing=1 reason=no-notification-source",
+            6,
+        ),
+    ] {
         let host = Host::new(steps.clone());
         assert_eq!(
-            host.receipt(&watch_args, false, &events),
+            host.receipt(&args, false, &events),
             (
-                0,
-                format!("42\nPR_WATCH_RESULT pr=42 outcome=green head_sha={HEAD}\n")
+                code,
+                format!("42\nPR_WATCH_RESULT pr=42 outcome={outcome} head_sha={HEAD}\n")
             )
         );
-        assert_eq!(host.calls().len(), 8);
+        assert_eq!(host.calls().len(), calls);
+        for call in &host.calls()[5..calls.min(7)] {
+            let args = call["args"].as_array().unwrap();
+            assert_eq!(args[1], "graphql");
+            assert!(args.contains(&json!("number=42")));
+            assert!(args.contains(&json!(format!("head={HEAD}"))));
+        }
         assert_eq!(
             host.calls()
                 .iter()

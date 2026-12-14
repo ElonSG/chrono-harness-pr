@@ -1127,10 +1127,12 @@ pub fn watch_green(outcome: &str, expected: &str, observed: &str, complete: bool
 pub fn watch_receipt_exit(outcome: &str) -> (code: u8)
     ensures code == (if outcome@ == "green"@ { 0u8 } else if outcome@ == "red"@ { 1u8 }
         else if outcome@ == "stale"@ || outcome@ == "closed"@ { 4u8 }
+        else if outcome@ == "pending"@ { 3u8 }
         else if outcome@ == "timeout"@ { 124u8 } else { 69u8 }),
 {
     if same_text(outcome, "green") { 0 } else if same_text(outcome, "red") { 1 }
     else if same_text(outcome, "stale") || same_text(outcome, "closed") { 4 }
+    else if same_text(outcome, "pending") { 3 }
     else if same_text(outcome, "timeout") { 124 } else { 69 }
 }
 
