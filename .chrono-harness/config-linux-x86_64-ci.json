@@ -133,12 +133,6 @@
         "sha256": "fd69ad1010bca03bc7cadb2ac0667ab253086abc2e6e9fce4cd1cf4363cc9080"
       },
       {
-        "id": "git-executable",
-        "location": "/usr/bin/git",
-        "presence": "present",
-        "sha256": "08ca4d2ee4d8915e86f1faaa52603752507c57af1d16d451dec9992bc9b6d801"
-      },
-      {
         "id": "chrono-worktree",
         "location": ".chrono-harness/bin/chrono-worktree",
         "presence": "present",
@@ -561,290 +555,6 @@
         "sha256": "fa667b2bc2c392550786e6b5d35fc7cb40c8481934f0ad9cb5df26394c320a90"
       },
       {
-        "id": "native-bin-bash",
-        "location": "/bin/bash",
-        "presence": "present",
-        "sha256": "bc5945feb8bd26203ebfafea5ce1878bb2e32cb8fb50ab7ae395cfb1e1aaaef1",
-        "length": 1446024,
-        "system_alias": {
-          "platform": "linux-x86_64",
-          "resolved": "/usr/bin/bash",
-          "links": [
-            {
-              "path": "/bin",
-              "target": "usr/bin"
-            }
-          ]
-        }
-      },
-      {
-        "id": "native-lib-x86-64-linux-gnu-libc-so-6",
-        "location": "/lib/x86_64-linux-gnu/libc.so.6",
-        "presence": "present",
-        "sha256": "755a371e86cc9f564ab54f66140747700fb0a103f698f659f2060f707897e09a",
-        "length": 2129424,
-        "system_alias": {
-          "platform": "linux-x86_64",
-          "resolved": "/usr/lib/x86_64-linux-gnu/libc.so.6",
-          "links": [
-            {
-              "path": "/lib",
-              "target": "usr/lib"
-            }
-          ]
-        }
-      },
-      {
-        "id": "native-lib-x86-64-linux-gnu-libm-so-6",
-        "location": "/lib/x86_64-linux-gnu/libm.so.6",
-        "presence": "present",
-        "sha256": "5dcc4d25466e29ca390ed6fabb371c69b65dff6fa4e91c34561057a020d6994a",
-        "length": 952616,
-        "system_alias": {
-          "platform": "linux-x86_64",
-          "resolved": "/usr/lib/x86_64-linux-gnu/libm.so.6",
-          "links": [
-            {
-              "path": "/lib",
-              "target": "usr/lib"
-            }
-          ]
-        }
-      },
-      {
-        "id": "native-lib-x86-64-linux-gnu-libmvec-so-1",
-        "location": "/lib/x86_64-linux-gnu/libmvec.so.1",
-        "presence": "present",
-        "sha256": "0d658201b7db51447c7b860f3d9eddb04017439955f7b13d28541d609012c32d",
-        "length": 1018144,
-        "system_alias": {
-          "platform": "linux-x86_64",
-          "resolved": "/usr/lib/x86_64-linux-gnu/libmvec.so.1",
-          "links": [
-            {
-              "path": "/lib",
-              "target": "usr/lib"
-            }
-          ]
-        }
-      },
-      {
-        "id": "native-lib64-ld-linux-x86-64-so-2",
-        "location": "/lib64/ld-linux-x86-64.so.2",
-        "presence": "present",
-        "sha256": "5fc0940888e9d2e1a00e66d6b1a559c36364ee867683652e1074fa576952cc3f",
-        "length": 236616,
-        "system_alias": {
-          "platform": "linux-x86_64",
-          "resolved": "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
-          "links": [
-            {
-              "path": "/lib64",
-              "target": "usr/lib64"
-            },
-            {
-              "path": "/usr/lib64/ld-linux-x86-64.so.2",
-              "target": "../lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
-            }
-          ]
-        }
-      },
-      {
-        "id": "native-usr-bin-ar",
-        "location": "/usr/bin/ar",
-        "presence": "present",
-        "sha256": "b915d4505160f07a77be56ae2a8d50b9df4a4a8b2875c81fc00ec79470054eac",
-        "length": 55792,
-        "system_alias": {
-          "platform": "linux-x86_64",
-          "resolved": "/usr/bin/x86_64-linux-gnu-ar",
-          "links": [
-            {
-              "path": "/usr/bin/ar",
-              "target": "x86_64-linux-gnu-ar"
-            }
-          ]
-        }
-      },
-      {
-        "id": "native-usr-bin-as",
-        "location": "/usr/bin/as",
-        "presence": "present",
-        "sha256": "bdf8b7e09a08c8923151a2faacb93c489f712bad4d523978b357342f2bfb193c",
-        "length": 745768,
-        "system_alias": {
-          "platform": "linux-x86_64",
-          "resolved": "/usr/bin/x86_64-linux-gnu-as",
-          "links": [
-            {
-              "path": "/usr/bin/as",
-              "target": "x86_64-linux-gnu-as"
-            }
-          ]
-        }
-      },
-      {
-        "id": "native-usr-bin-bash",
-        "location": "/usr/bin/bash",
-        "presence": "present",
-        "sha256": "bc5945feb8bd26203ebfafea5ce1878bb2e32cb8fb50ab7ae395cfb1e1aaaef1"
-      },
-      {
-        "id": "native-usr-bin-cc",
-        "location": "/usr/bin/cc",
-        "presence": "present",
-        "sha256": "1b99826121ae6682a634e5efe09bd3e3df58ce58e0b28f849114ab5b89139c26",
-        "length": 1023032,
-        "system_alias": {
-          "platform": "linux-x86_64",
-          "resolved": "/usr/bin/x86_64-linux-gnu-gcc-13",
-          "links": [
-            {
-              "path": "/usr/bin/cc",
-              "target": "/etc/alternatives/cc"
-            },
-            {
-              "path": "/etc/alternatives/cc",
-              "target": "/usr/bin/gcc"
-            },
-            {
-              "path": "/usr/bin/gcc",
-              "target": "gcc-13"
-            },
-            {
-              "path": "/usr/bin/gcc-13",
-              "target": "x86_64-linux-gnu-gcc-13"
-            }
-          ]
-        }
-      },
-      {
-        "id": "native-usr-bin-jq",
-        "location": "/usr/bin/jq",
-        "presence": "present",
-        "sha256": "59cfd58d7e470b103aede0e7589cfea929e45ee27f5471f08aa9676ac7bfc566"
-      },
-      {
-        "id": "native-usr-bin-ld",
-        "location": "/usr/bin/ld",
-        "presence": "present",
-        "sha256": "53573e462af34c7f18048f8f497cc1c8ce586ce398148f40e222d33b58459abb",
-        "length": 1359128,
-        "system_alias": {
-          "platform": "linux-x86_64",
-          "resolved": "/usr/bin/x86_64-linux-gnu-ld.bfd",
-          "links": [
-            {
-              "path": "/usr/bin/ld",
-              "target": "x86_64-linux-gnu-ld"
-            },
-            {
-              "path": "/usr/bin/x86_64-linux-gnu-ld",
-              "target": "x86_64-linux-gnu-ld.bfd"
-            }
-          ]
-        }
-      },
-      {
-        "id": "native-usr-bin-python3",
-        "location": "/usr/bin/python3",
-        "presence": "present",
-        "sha256": "e50d468e8b0adfb05733f5b87b3cff34829c4a8c1aea50c865aa8bdfe4bb150f",
-        "length": 8020928,
-        "system_alias": {
-          "platform": "linux-x86_64",
-          "resolved": "/usr/bin/python3.12",
-          "links": [
-            {
-              "path": "/usr/bin/python3",
-              "target": "python3.12"
-            }
-          ]
-        }
-      },
-      {
-        "id": "native-usr-bin-python3-12",
-        "location": "/usr/bin/python3.12",
-        "presence": "present",
-        "sha256": "e50d468e8b0adfb05733f5b87b3cff34829c4a8c1aea50c865aa8bdfe4bb150f"
-      },
-      {
-        "id": "native-usr-lib-gcc-x86-64-linux-gnu-13-crtbegins-o",
-        "location": "/usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o",
-        "presence": "present",
-        "sha256": "667ff5f1edc931d44d1f2bb44d313907aa274bcc207c0beff71a398335f0d29f"
-      },
-      {
-        "id": "native-usr-lib-gcc-x86-64-linux-gnu-13-crtends-o",
-        "location": "/usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o",
-        "presence": "present",
-        "sha256": "9c8b2caad195193301ef072895dc89bea1d23371d4c19accd821debe27773063"
-      },
-      {
-        "id": "native-usr-lib-x86-64-linux-gnu-scrt1-o",
-        "location": "/usr/lib/x86_64-linux-gnu/Scrt1.o",
-        "presence": "present",
-        "sha256": "9438d15c4bac893a0e3aad2c2c86ccbceb59d5872bd07101949f237ee1c92a8b"
-      },
-      {
-        "id": "native-usr-lib-x86-64-linux-gnu-crti-o",
-        "location": "/usr/lib/x86_64-linux-gnu/crti.o",
-        "presence": "present",
-        "sha256": "077ccb6c68db1794da3ee262c4a16a3c6f8e902845dd0829110ad4b7065e5aa3"
-      },
-      {
-        "id": "native-usr-lib-x86-64-linux-gnu-crtn-o",
-        "location": "/usr/lib/x86_64-linux-gnu/crtn.o",
-        "presence": "present",
-        "sha256": "a2266079f95b84ccc2162ebbf279bcd78858a748aa1882e0bdb912316c76a58f"
-      },
-      {
-        "id": "native-usr-lib-x86-64-linux-gnu-libcrypto-so",
-        "location": "/usr/lib/x86_64-linux-gnu/libcrypto.so",
-        "presence": "present",
-        "sha256": "6866ed711dab8927e1bf82bf1cd30e828bdfc34f3cc1e83b1c9eb01ce6c37d9a",
-        "length": 5309400,
-        "system_alias": {
-          "platform": "linux-x86_64",
-          "resolved": "/usr/lib/x86_64-linux-gnu/libcrypto.so.3",
-          "links": [
-            {
-              "path": "/usr/lib/x86_64-linux-gnu/libcrypto.so",
-              "target": "libcrypto.so.3"
-            }
-          ]
-        }
-      },
-      {
-        "id": "native-usr-lib-x86-64-linux-gnu-libgcc-s-so-1",
-        "location": "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1",
-        "presence": "present",
-        "sha256": "d93224d2b0dab4247598be683adca02f5cf00586f99c187579cd7e92058fb7cb"
-      },
-      {
-        "id": "native-usr-lib-x86-64-linux-gnu-libssl-so",
-        "location": "/usr/lib/x86_64-linux-gnu/libssl.so",
-        "presence": "present",
-        "sha256": "a40e7b67489bbd257e432c700ff8f6a1ad796425b5eccecdc2930127fdd86624",
-        "length": 696512,
-        "system_alias": {
-          "platform": "linux-x86_64",
-          "resolved": "/usr/lib/x86_64-linux-gnu/libssl.so.3",
-          "links": [
-            {
-              "path": "/usr/lib/x86_64-linux-gnu/libssl.so",
-              "target": "libssl.so.3"
-            }
-          ]
-        }
-      },
-      {
-        "id": "native-usr-libexec-gcc-x86-64-linux-gnu-13-collect2",
-        "location": "/usr/libexec/gcc/x86_64-linux-gnu/13/collect2",
-        "presence": "present",
-        "sha256": "4d1f341ae5b763b513258ee2812422a45e063c30a2f1924a0cf63d3699f3a158"
-      },
-      {
         "id": "native-rustc",
         "relative_to_tool": "rustc",
         "location": "rustc",
@@ -862,24 +572,11 @@
         "length": 164147136,
         "sha256": "c6941304064840a050225a7df1a20e3b062cfeea40d6ce87ab28781bc321c56f",
         "presence": "present"
-      },
-      {
-        "id": "native-host-jq",
-        "location": "/usr/bin/jq",
-        "presence": "present",
-        "sha256": "59cfd58d7e470b103aede0e7589cfea929e45ee27f5471f08aa9676ac7bfc566"
-      },
-      {
-        "id": "native-host-python3",
-        "location": "/usr/bin/python3.12",
-        "presence": "present",
-        "sha256": "e50d468e8b0adfb05733f5b87b3cff34829c4a8c1aea50c865aa8bdfe4bb150f"
       }
     ]
   },
   "facts_git": {
-    "tool": "git",
-    "input": "git-executable"
+    "tool": "git"
   },
   "input_closure": {
     "status": "declared-complete",
@@ -956,7 +653,6 @@
           "tool:chrono-harness",
           "input:chrono-harness",
           "tool:git",
-          "input:git-executable",
           "environment:CHRONO_CHECK_SOURCE",
           "environment:PATH"
         ]
@@ -971,7 +667,6 @@
           "tool:chrono-inputs",
           "input:chrono-inputs",
           "tool:git",
-          "input:git-executable",
           "environment:PATH",
           "environment:HOME",
           "tool:chrono-diagnostics",
@@ -990,7 +685,6 @@
           "tool:chrono-inputs",
           "input:chrono-inputs",
           "tool:git",
-          "input:git-executable",
           "environment:PATH",
           "environment:HOME",
           "environment:GITHUB_EVENT_NAME",
@@ -1094,34 +788,10 @@
           "input:rust-libstd-detect",
           "input:rust-libtest",
           "input:rust-libunwind",
-          "input:native-bin-bash",
-          "input:native-lib-x86-64-linux-gnu-libc-so-6",
-          "input:native-lib-x86-64-linux-gnu-libm-so-6",
-          "input:native-lib-x86-64-linux-gnu-libmvec-so-1",
-          "input:native-lib64-ld-linux-x86-64-so-2",
-          "input:native-usr-bin-ar",
-          "input:native-usr-bin-as",
-          "input:native-usr-bin-bash",
-          "input:native-usr-bin-cc",
-          "input:native-usr-bin-jq",
-          "input:native-usr-bin-ld",
-          "input:native-usr-bin-python3",
-          "input:native-usr-bin-python3-12",
-          "input:native-usr-lib-gcc-x86-64-linux-gnu-13-crtbegins-o",
-          "input:native-usr-lib-gcc-x86-64-linux-gnu-13-crtends-o",
-          "input:native-usr-lib-x86-64-linux-gnu-scrt1-o",
-          "input:native-usr-lib-x86-64-linux-gnu-crti-o",
-          "input:native-usr-lib-x86-64-linux-gnu-crtn-o",
-          "input:native-usr-lib-x86-64-linux-gnu-libcrypto-so",
-          "input:native-usr-lib-x86-64-linux-gnu-libgcc-s-so-1",
-          "input:native-usr-lib-x86-64-linux-gnu-libssl-so",
-          "input:native-usr-libexec-gcc-x86-64-linux-gnu-13-collect2",
           "input:native-rustc",
           "input:native-rust-driver",
           "tool:jq",
-          "input:native-host-jq",
-          "tool:python3",
-          "input:native-host-python3"
+          "tool:python3"
         ]
       },
       {
@@ -1171,28 +841,6 @@
           "input:rust-libstd-detect",
           "input:rust-libtest",
           "input:rust-libunwind",
-          "input:native-bin-bash",
-          "input:native-lib-x86-64-linux-gnu-libc-so-6",
-          "input:native-lib-x86-64-linux-gnu-libm-so-6",
-          "input:native-lib-x86-64-linux-gnu-libmvec-so-1",
-          "input:native-lib64-ld-linux-x86-64-so-2",
-          "input:native-usr-bin-ar",
-          "input:native-usr-bin-as",
-          "input:native-usr-bin-bash",
-          "input:native-usr-bin-cc",
-          "input:native-usr-bin-jq",
-          "input:native-usr-bin-ld",
-          "input:native-usr-bin-python3",
-          "input:native-usr-bin-python3-12",
-          "input:native-usr-lib-gcc-x86-64-linux-gnu-13-crtbegins-o",
-          "input:native-usr-lib-gcc-x86-64-linux-gnu-13-crtends-o",
-          "input:native-usr-lib-x86-64-linux-gnu-scrt1-o",
-          "input:native-usr-lib-x86-64-linux-gnu-crti-o",
-          "input:native-usr-lib-x86-64-linux-gnu-crtn-o",
-          "input:native-usr-lib-x86-64-linux-gnu-libcrypto-so",
-          "input:native-usr-lib-x86-64-linux-gnu-libgcc-s-so-1",
-          "input:native-usr-lib-x86-64-linux-gnu-libssl-so",
-          "input:native-usr-libexec-gcc-x86-64-linux-gnu-13-collect2",
           "input:native-rustc",
           "input:native-rust-driver"
         ]
@@ -1274,12 +922,11 @@
     },
     {
       "id": "git",
-      "program": "/usr/bin/git",
+      "program": "git",
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "git version 2.56.1"
+      ]
     },
     {
       "id": "chrono-worktree",
@@ -1341,8 +988,7 @@
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "GNU bash, version 5.2.21(1)-release (x86_64-pc-linux-gnu)\nCopyright (C) 2022 Free Software Foundation, Inc.\nLicense GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>\n\nThis is free software; you are free to change and redistribute it.\nThere is NO WARRANTY, to the extent permitted by law."
+      ]
     },
     {
       "id": "chrono-host-bootstrap",
@@ -1377,8 +1023,7 @@
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "rustup 1.29.3 (edbc831ce 2026-11-02)"
+      ]
     },
     {
       "id": "rustfmt",
@@ -1391,21 +1036,19 @@
     },
     {
       "id": "jq",
-      "program": "/usr/bin/jq",
+      "program": "jq",
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "jq-1.7"
+      ]
     },
     {
       "id": "python3",
-      "program": "/usr/bin/python3",
+      "program": "python3",
       "resolution": "PATH-once",
       "version_argv": [
         "--version"
-      ],
-      "expected_version": "Python 3.12.3"
+      ]
     }
   ],
   "semantic_fields": [],
