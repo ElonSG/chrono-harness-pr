@@ -30,6 +30,7 @@ chrono-pr pr-open --head my-branch --head-sha "$head_sha" --title "$title" --bod
 chrono-pr pr-open --head my-branch --resolve-head --message-file message.md
 chrono-pr pr-status --pr 42 --head-sha "$head_sha"
 chrono-pr pr-status --pr 42 --head-sha "$head_sha" --base integration/topic
+chrono-pr pr-watch --pr 42 --head-sha "$head_sha" --run "$run_id"
 chrono-pr contribution-queue --repo ORGANIZATION/REPOSITORY
 chrono-pr contribution-queue --repo ORGANIZATION/REPOSITORY --pr 42
 chrono-pr pr-watch --pr 42 --head-sha "$head_sha" < completion.jsonl
@@ -78,6 +79,14 @@ chrono-pr pr-watch --pr 42 --head-sha "$head_sha" --protected-receipt --base dev
 
 旧预览版 v0.1.0-alpha.1 使用 v2 配置与操作账本。升级时将配置改为 v3，删除 `state_directory`、`state_producer`，重新查询指定 PR。旧预览版及其原校验文件仍可从对应标签取得。
 
+### 只有 Actions 运行编号时等待 PR 检查
+
+没有接入事件流时，普通 JSON 调用方可以给 `pr-watch` 指定 `--run ID`。从该 PR 对应的 Actions 运行链接获取编号。首次读取已得到 PR 终态时直接返回。待定时，复用下文的运行等待器核对仓库、运行编号、pull_request 事件、来源分支与期望提交，在同一时限内最多调用一次 `gh run watch`，按原尝试次数核对结束结果。
+
+匹配的运行结束后，命令重新读取原 PR 的必需检查。JSON 的 `run` 保留运行观察，`outcome` 给出 PR 结论。其余检查尚未结束时返回 pending（退出 3），提交变化返回 stale（退出 4）。如果指定运行不匹配或等待中断，返回 unknown（退出 2）。此模式使用宿主的 `watch_interval_seconds`，不读标准输入，不与 `--until-terminal`、两种回执模式或 `--interval-seconds` 混用。
+
+使用事件流时，`notification_input` 区分没有收到任何事件就关闭的 `no_events`、收过完整事件后结束的 `stream_ended` 和最后一条通知未换行的 `incomplete_event`。这些诊断保留原 PR 的检查观察，不能推断 GitHub 已断线。
+
 ### 在本地查看 GitHub Actions 运行结果
 
 从 Actions 运行页面取得 run ID。要核对某一次执行，给 GitHub CLI 指定仓库、run ID 和 attempt。以下示例用 Actions 读取权限查询运行及各作业的结论。
@@ -124,11 +133,13 @@ python3 -I -B /absolute/path/to/contract.py /absolute/path/to/chrono-pr
 
 ## 预览和正式发布
 
-`.chrono-harness/release.json` 登记目标版本、消费仓库的分支、安装清单和实际验收作业。dev 的 push 检查成功后，Release chrono-pr 工作流为该提交创建 `v<version>-alpha.<check run_number>`，在 macOS arm64 和 Linux x86_64 编译并运行程序，发布两个二进制及 SHA256SUMS。
+`.chrono-harness/release.json` 登记本仓目标版本、二进制和来源检查。dev 的 push 检查通过后，Release 工作流在 macOS arm64 和 Linux x86_64 编译并运行程序，发布本次检查对应的预览标签、两个二进制和 SHA256SUMS。
 
-示例仓库先锁定预览的两个 URL 和摘要，并在落地提交上通过登记的实际业务检查。收到该下游完成事件后，在本仓 dev 触发 `gh workflow run release.yml --ref dev`。工作流自行解析下游当前提交、对应 push 作业、安装版本、检查和两个平台的摘要。通过后将 main 快进到这个预览的同一提交，并把校验后的原资产发布为正式版。main 的已成功落地检查也会运行同一判定。跨仓触发方只需发一次事件。未安装事件转发的宿主可用上述命令唤醒。
+从 v0.1 升级到 v0.2 的发布维护者，应为 `workflow_dispatch` 提供本仓已公开预览标签的 `preview` 字段。首次从源码包调用计划或发布命令时，先核对 `.github/release/mise.toml`，再运行 `mise trust .github/release/mise.toml`。`.github/release/plan.py` 和 `.github/release/publish.py` 使用这份固定发行器配方。
 
-发布正式版后，本仓用该版本的两平台 URL 和 SHA-256 更新 `component-actions/stable` 上的安装 Action。下游工作流固定该 Action 的完整提交后，Dependabot 可用 GitHub Actions 生态为它开更新 PR。[试点工作流](https://github.com/chrono-harness/chrono-harness-example/blob/dev/.github/workflows/pr-adoption.yml)
+维护者在本仓选择已公开的预览标签，运行 `gh workflow run release.yml --ref dev -f preview="$PREVIEW_TAG"`。发行器核对标签的源码提交、本仓来源 CI、版本和公开资产摘要，将已验收的源码晋升到 main，使用该预览的原资产发布正式版。
+
+正式版发布后，本仓更新 `component-actions/stable` 的安装配方。采用方自行选择版本、安装平台和验收时间，也可以使用自己仓库的 Dependabot 更新策略。
 
 已公开资产不可覆盖。工作流重试会检查同一来源和现有资产，只有未完成的草稿可继续上传。发布策略只在本仓 GitHub Actions 使用。
 

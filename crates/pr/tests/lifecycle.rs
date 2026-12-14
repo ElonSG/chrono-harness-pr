@@ -3596,6 +3596,119 @@ fn run_view(value: &Value) -> Value {
 
 #[test]
 #[cfg(not(verus_keep_ghost))]
+fn pr_wait_identifies_why_stdin_ended() {
+    let args = [
+        "pr-watch",
+        "--pr",
+        "42",
+        "--head-sha",
+        HEAD,
+        "--until-terminal",
+    ];
+    for (input, reason) in [
+        ("", "no_events"),
+        ("{}\n", "stream_ended"),
+        ("{\"action\":", "incomplete_event"),
+    ] {
+        let host = Host::new(vec![api(pending())]);
+        let (exit, result) = host.run_with_input(&args, input.as_bytes(), false);
+        assert_eq!(exit, 2);
+        assert_eq!(result["outcome"], "unknown");
+        assert_eq!(result["notification_input"], reason);
+        assert_eq!(result["observed_head"], HEAD);
+        assert_eq!(host.calls().len(), 1);
+    }
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn pr_wait_uses_one_run_then_rechecks_the_original_pr() {
+    let args = ["pr-watch", "--pr", "42", "--head-sha", HEAD, "--run", "857"];
+    let mut run = push_run();
+    run["headSha"] = json!(HEAD);
+    run["headBranch"] = json!("integration/change");
+    run["event"] = json!("pull_request");
+    let mut done = run.clone();
+    done["status"] = json!("completed");
+    done["conclusion"] = json!("success");
+    done["url"] = json!("https://github.com/example/host/actions/runs/857/attempts/1");
+    let mut failed = snapshot();
+    failed.pointer_mut(CONTEXT_NODES).unwrap()[0]["conclusion"] = json!("FAILURE");
+    let mut moved = snapshot();
+    moved["data"]["repository"]["pullRequest"]["headRefOid"] = json!(OTHER);
+    moved["data"]["repository"]["pullRequest"]["headRef"]["target"]["oid"] = json!(OTHER);
+    for (last, exit, outcome) in [
+        (snapshot(), 0, "passed"),
+        (pending(), 3, "pending"),
+        (failed, 1, "failed"),
+        (moved, 4, "stale"),
+    ] {
+        let host = Host::new(vec![
+            api(pending()),
+            run_view(&run),
+            json!({"prefix":["run","watch"]}),
+            run_view(&done),
+            api(last),
+        ]);
+        let (code, result) = host.run(&args);
+        assert_eq!(code, exit, "{result}");
+        assert_eq!(result["outcome"], outcome);
+        assert_eq!(result["run"], done);
+        assert_eq!(result["pr"], 42);
+        assert_eq!(host.calls().len(), 5);
+    }
+    for (key, value) in [
+        ("headSha", OTHER),
+        ("event", "push"),
+        ("headBranch", "other"),
+    ] {
+        let mut wrong = run.clone();
+        wrong[key] = json!(value);
+        let host = Host::new(vec![api(pending()), run_view(&wrong)]);
+        let (code, result) = host.run(&args);
+        assert_eq!(code, 2);
+        assert_eq!(result["observed_head"], HEAD);
+        assert_eq!(result["run"], wrong);
+        assert_eq!(host.calls().len(), 2);
+    }
+    let host = Host::new(vec![
+        api(pending()),
+        run_view(&run),
+        json!({"prefix":["run","watch"],"exit":1,"stderr":"disconnected"}),
+    ]);
+    let (code, lost) = host.run(&args);
+    assert_eq!(code, 2);
+    assert_eq!(lost["outcome"], "unknown");
+    assert_eq!(lost["run"], run);
+    assert_eq!(host.calls().len(), 3);
+
+    done["url"] = run["url"].clone();
+    done["conclusion"] = json!("failure");
+    let host = Host::new(vec![api(pending()), run_view(&done), api(pending())]);
+    let (code, checked) = host.run(&args);
+    assert_eq!(code, 3);
+    assert_eq!(checked["outcome"], "pending");
+    assert_eq!(checked["run"], done);
+    assert_eq!(host.calls().len(), 3);
+
+    for flag in [
+        "--until-terminal",
+        "--protected-receipt",
+        "--legacy-receipt",
+    ] {
+        let host = Host::new(vec![]);
+        let mut invalid = args.to_vec();
+        invalid.push(flag);
+        assert_eq!(host.run(&invalid).0, 2);
+        assert!(host.calls().is_empty());
+    }
+    let host = Host::new(vec![api(snapshot())]);
+    assert_eq!(host.run(&args).0, 0);
+    assert_eq!(host.calls().len(), 1);
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
 fn pending_run_waits_in_gh_and_reads_the_finished_attempt() {
     let run = push_run();
     for (conclusion, outcome, exit) in [("success", "passed", 0), ("failure", "failed", 1)] {
@@ -3986,10 +4099,8 @@ fn merge_wait_observes_the_merge_independently_of_checks() {
     let host = Host::new(vec![open.clone()]);
     let (code, lost) = host.run_with_input(&indefinite, b"", false);
     assert_eq!(code, 2, "{lost}");
-    assert_eq!(
-        lost["error"],
-        "notification channel closed before a complete frame"
-    );
+    assert_eq!(lost["notification_input"], "no_events");
+    assert!(lost["error"].as_str().unwrap().contains("stdin"));
     assert_eq!(host.calls().len(), 1);
 
     // A slow API call is still bounded by its API timeout. Elapsed idle time
