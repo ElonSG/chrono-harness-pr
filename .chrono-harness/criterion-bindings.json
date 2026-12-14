@@ -122,7 +122,7 @@
   {"requirement":"pr/reminder-retention","criterion":"0d363eb572dccf9dc35aacf9c61b9ae72333a43d","kind":"source","path":"crates/pr/src/reminders.rs","owner":"pr"},
   {"requirement":"pr/reminder-retention","criterion":"0d363eb572dccf9dc35aacf9c61b9ae72333a43d","kind":"test","path":"crates/pr/tests/lifecycle.rs","owner":"pr-tests"},
   {"requirement":"pr/reminder-retention","criterion":"0d363eb572dccf9dc35aacf9c61b9ae72333a43d","kind":"document","path":"README.md","owner":"host"},
-  {"requirement":"pr/reminder-retention","criterion":"0d363eb572dccf9dc35aacf9c61b9ae72333a43d","kind":"rule","rule":"artifact.results","repository":"chrono-harness/chrono-harness-instructions","sha256":"075f32457917e4fe5c461d9ac8f042a691bee56e0aded4b44fc78b61514caf29"},
+  {"requirement":"pr/reminder-retention","criterion":"0d363eb572dccf9dc35aacf9c61b9ae72333a43d","kind":"rule","rule":"artifact.results","repository":"chrono-harness/chrono-harness-instructions","sha256":"45ffa40695ded998be08f27a8bb8e05555d772dec391cb3e13f6e17e49f57ebb"},
 
   {"requirement":"pr/remote-result-and-child-exit","criterion":"99b8cb55e76198f2ed5d8f18cc4f3172c69c4130","kind":"source","path":"crates/pr/src/lib.rs","owner":"pr"},
   {"requirement":"pr/remote-result-and-child-exit","criterion":"99b8cb55e76198f2ed5d8f18cc4f3172c69c4130","kind":"source","path":"crates/pr/src/snapshot.rs","owner":"pr"},
