@@ -572,6 +572,23 @@
         "length": 164147136,
         "sha256": "c6941304064840a050225a7df1a20e3b062cfeea40d6ce87ab28781bc321c56f",
         "presence": "present"
+      },
+      {
+        "id": "native-bin-bash",
+        "location": "/bin/bash",
+        "presence": "present",
+        "sha256": "bc5945feb8bd26203ebfafea5ce1878bb2e32cb8fb50ab7ae395cfb1e1aaaef1",
+        "length": 1446024,
+        "system_alias": {
+          "platform": "linux-x86_64",
+          "resolved": "/usr/bin/bash",
+          "links": [
+            {
+              "path": "/bin",
+              "target": "usr/bin"
+            }
+          ]
+        }
       }
     ]
   },
@@ -747,6 +764,7 @@
         "kind": "native-build-and-test",
         "inputs": [
           "tool:bash",
+          "input:native-bin-bash",
           "tool:chrono-host-bootstrap",
           "input:chrono-host-bootstrap",
           "tool:cargo",
@@ -800,6 +818,7 @@
         "kind": "native-build-and-test",
         "inputs": [
           "tool:bash",
+          "input:native-bin-bash",
           "tool:chrono-host-bootstrap",
           "input:chrono-host-bootstrap",
           "tool:cargo",

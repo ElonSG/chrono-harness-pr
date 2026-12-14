@@ -2496,6 +2496,11 @@
     },
     {
       "kind": "test-execution",
+      "from": "input:native-bin-bash",
+      "to": "test:pr-tests"
+    },
+    {
+      "kind": "test-execution",
       "from": "tool:chrono-host-bootstrap",
       "to": "test:pr-tests"
     },
@@ -2707,6 +2712,11 @@
     {
       "kind": "test-execution",
       "from": "tool:bash",
+      "to": "test:pr-linux-process-group"
+    },
+    {
+      "kind": "test-execution",
+      "from": "input:native-bin-bash",
       "to": "test:pr-linux-process-group"
     },
     {
