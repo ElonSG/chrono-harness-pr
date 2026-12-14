@@ -93,7 +93,7 @@ release_plan:
         name: check
     dependabot_pin: true
     kind: binary
-    version: 0.1.35
+    version: 0.2.0
 repository: chrono-harness/chrono-harness-pr
 required_check: check
 roadmap_actions_lock: false

@@ -126,6 +126,8 @@ python3 -I -B /absolute/path/to/contract.py /absolute/path/to/chrono-pr
 
 `.chrono-harness/release.json` 登记本仓目标版本、二进制和来源检查。dev 的 push 检查通过后，Release 工作流在 macOS arm64 和 Linux x86_64 编译并运行程序，发布本次检查对应的预览标签、两个二进制和 SHA256SUMS。
 
+从 v0.1 升级到 v0.2 的发布维护者，应为 `workflow_dispatch` 提供本仓已公开预览标签的 `preview` 字段。源码包中的 `.github/release/plan.py` 和 `.github/release/publish.py` 使用同一份固定发行器配方。
+
 维护者在本仓选择已公开的预览标签，运行 `gh workflow run release.yml --ref dev -f preview="$PREVIEW_TAG"`。发行器核对标签的源码提交、本仓来源 CI、版本和公开资产摘要，将已验收的源码晋升到 main，使用该预览的原资产发布正式版。
 
 正式版发布后，本仓更新 `component-actions/stable` 的安装配方。采用方自行选择版本、安装平台和验收时间，也可以使用自己仓库的 Dependabot 更新策略。
