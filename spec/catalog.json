@@ -173,8 +173,9 @@
     {
       "id": "pr/requery-and-reminder-size",
       "title": "核实远端重查和过期提醒占用",
-      "behavior": "调用方可重新查询 GitHub 取得最新状态。本地 PR 提醒设置有限保留以限制持久占用。",
+      "behavior": "调用方可重新查询 GitHub 取得最新状态。操作 PR 时附带同仓其他本地待办的简短提醒，保留期限限制持久占用。",
       "acceptance": [
+        "仅在操作 PR 时自动提醒。标准错误最多显示三个其他本地编号，超出标明省略。无待办静默，提醒不改变标准输出协议、退出码或远端调用次数。",
         "对已变更的 PR 重查，得到可与当次 GitHub 响应核对的结果。",
         "让一批可回收提醒到期，实际测量提醒及其附属记录的磁盘占用，并核对仍活跃的提醒可见。"
       ],
@@ -183,7 +184,8 @@
         "pr/pull-request-operations"
       ],
       "evidence": [
-        "https://github.com/chrono-harness/chrono-harness-pr/issues/12"
+        "https://github.com/chrono-harness/chrono-harness-pr/issues/12",
+        "https://github.com/chrono-harness/chrono-harness-pr/issues/305"
       ]
     },
     {

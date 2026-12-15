@@ -469,7 +469,10 @@ fn readback_checks_identity_and_the_full_job_list(
 
 #[cfg(verus_keep_ghost)]
 fn local_reminder_opens_only_the_authorized_store(head: &str) {
-    use policy::reminders::{opens_database, reminder_change, ReminderChange};
+    use policy::reminders::{opens_database, reminder_change, visible_reminders, ReminderChange};
+    expect_snapshot_true(visible_reminders(0) == 0);
+    expect_snapshot_true(visible_reminders(3) == 3);
+    expect_snapshot_true(visible_reminders(4) == 3);
     expect_snapshot_true(!opens_database(false, false));
     expect_snapshot_true(opens_database(false, true));
     expect_snapshot_true(opens_database(true, false));
