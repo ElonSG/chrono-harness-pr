@@ -1,6 +1,6 @@
 # chrono-harness-pr
 
-`chrono-pr` 通过 GitHub CLI 打开 PR、查询指定提交、等待检查。每次远端查询都读取 GitHub。可用 `pr-reminders` 离线查看当前工作树里由本工具创建、仍待跟进的 PR。
+`chrono-pr` 通过 GitHub CLI 打开 PR、查询指定提交、等待检查。操作 PR 时会顺带显示本地待办，无需在任务开始、结束或交接时单独查询提醒。
 
 ## 安装与更新
 
@@ -25,7 +25,6 @@
 
 ```sh
 chrono-pr pr-merge-watch --pr 42 [--head-sha "$head_sha"] < completion.jsonl
-chrono-pr pr-reminders
 chrono-pr pr-open --head my-branch --head-sha "$head_sha" --title "$title" --body-file body.md
 chrono-pr pr-open --head my-branch --resolve-head --message-file message.md
 chrono-pr pr-status --pr 42 --head-sha "$head_sha"
@@ -61,9 +60,9 @@ chrono-pr pr-watch --pr 42 --head-sha "$head_sha" --protected-receipt --base dev
 
 `pr-open` 支持 `--draft`，复用已有匹配的 PR。显式传入 `--auto-merge` 时，CLI 在核对打开的 PR 及 head 后，对非草稿按登记的必需检查处理。检查失败时保留失败及退出码 1。检查待定且目标分支保护覆盖登记项时，只向 GitHub 请求对固定 head 排队。保护项不全时保留 pending，读取保护失败时返回 unknown。检查通过后才允许立即合并。成功请求写入 `auto_merge_requested: true`；实际合并从 GitHub 回读。通过 `--head OWNER:BRANCH` 指定同名仓库的 fork，按该来源仓解析分支与提交，并在目标仓查找、创建与回读 PR。创建得到有效编号后即保存提醒，回读失败也可按编号重新查询。远端命令的标准输出为 `chrono-pr-result/v3` JSON，含提交、检查、合并身份及实际子进程的 argv、退出状态和有界输出字节。收到信号时，进程回执的 `exit_signal` 记录实际信号，`exit_code` 为 `null`。命令退出码分别为 0（成功）、1（检查失败或关闭）、2（错误或未知）、3（待定）、4（提交已变化）。如出现 `reminder_error`，远端结果仍可使用，本次本地提醒更新失败。
 
-提醒存放于工作树的 `.chrono-harness/pr-reminders.sqlite3`，应加入宿主的 Git 忽略规则。SQLite 在提交删除时把空闲页交还文件系统。已有提醒库在首次使用时转换一次格式。查询其他人的 PR 不会将其加入提醒。查到关闭或合并即移除；每次使用本工具时清除创建已满 30 天的提醒。离线调用 `pr-reminders` 也会清理已过期记录。工作树被宿主回收时整个本地库随之删除。需要长期保存的查询结果可直接从 stdout 写入自己的持久存储。
+`pr-open`、`pr-status`、`pr-watch` 和 `pr-merge-watch` 在结束时把当前工作树同仓库的其他待办写到标准错误，例如 `Local PR reminders: #41 #43 #44 ...`。最多显示三个编号，省略号表示还有更多。无待办时静默。提醒不发起远端请求，不改变标准输出协议或退出码。编号来自本地记录，实时状态以 GitHub 查询为准。
 
-主检出的维护执行者可调用 `mise exec -- chrono-pr pr-reminders`，在本地读取提醒并删除过期行。检查原件的窗口和维护入口见[开发机检查原件](.chrono-harness/USAGE.md)。
+提醒存放于工作树的 `.chrono-harness/pr-reminders.sqlite3`，应加入宿主的 Git 忽略规则。只有本工具创建的 PR 会登记。查到关闭或合并即移除。操作 PR 时清除创建已满 30 天的记录。手动诊断命令 `pr-reminders` 离线清理过期记录并列出完整待办。SQLite 在提交删除时交还空闲页，已有提醒库在首次使用时转换一次格式。工作树被回收时整个本地库随之删除。检查原件的窗口和维护入口见[开发机检查原件](.chrono-harness/USAGE.md)。
 
 当 GitHub 确认指定提交的 PR 有合并冲突时，`pr-open`、`pr-status` 和 `pr-watch` 默认立即返回 `conflict`，退出码为 1。建单回读遇到冲突会保留 PR 编号，并在请求自动合并前返回。要继续处理这个 PR，可在本次命令显式传入 `--allow-conflict`。例如 `chrono-pr pr-status --pr 42 --head-sha "$head_sha" --allow-conflict` 会报告必需检查的结果，JSON 的 `mergeable` 仍显示 `CONFLICTING`。检查失败退出 1。等待模式会将这个选项用于后续每次通知回读。
 

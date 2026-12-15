@@ -3398,6 +3398,121 @@ fn reminders(h: &Host) -> Vec<Value> {
 
 #[test]
 #[cfg(not(verus_keep_ghost))]
+fn inline_reminders_only_show_three_other_local_prs_without_extra_calls() {
+    let protection = || branch_protection(&["chrono / collection"]);
+    let merged = json!({"number":42,"state":"closed","merged":true,
+        "base":{"repo":{"full_name":"example/host"},"ref":"dev"},
+        "head":{"sha":HEAD},"merge_commit_sha":OTHER});
+    let h = Host::new(vec![
+        resolve(),
+        list(json!([])),
+        json!({"prefix":["pr","create"],"stdout":"https://github.com/example/host/pull/42\n"}),
+        api(snapshot()),
+        api(snapshot()),
+        protection(),
+        api(snapshot()),
+        protection(),
+        json!({"prefix":["api","repos/example/host/pulls/42"],"stdout":merged.to_string()}),
+        api(snapshot()),
+    ]);
+    let db = rusqlite::Connection::open(h.root.path().join(".chrono-harness/pr-reminders.sqlite3"))
+        .unwrap();
+    db.execute_batch(
+        "PRAGMA auto_vacuum=FULL;
+         CREATE TABLE reminder(repository TEXT NOT NULL, number INTEGER NOT NULL, head TEXT NOT NULL,
+          expires INTEGER NOT NULL, PRIMARY KEY(repository,number)) WITHOUT ROWID;
+         INSERT INTO reminder VALUES ('example/other',1,'other',unixepoch()+600),
+            ('example/host',2,'expired',unixepoch()), ('example/host',41,'prior',unixepoch()+600);
+         WITH RECURSIVE ids(n) AS (VALUES(43) UNION ALL SELECT n+1 FROM ids WHERE n<10042)
+         INSERT INTO reminder SELECT 'example/host', n, hex(zeroblob(20)), unixepoch()+600 FROM ids;",
+    ).unwrap();
+    let run = |args: &[&str], hint: &[u8]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_chrono-pr"))
+            .args(args)
+            .arg("--host-root")
+            .arg(h.root.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stderr, hint);
+        if args.contains(&"--protected-receipt") {
+            assert_eq!(
+                output.stdout,
+                format!("PR_WATCH_RESULT pr=42 outcome=green head_sha={HEAD}\n").as_bytes()
+            );
+        } else {
+            let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(result["pr"], 42);
+            assert_eq!(result["command_exit_code"], 0);
+            assert!(result.get("reminder_error").is_none());
+        }
+    };
+    run(&open_args(), b"Local PR reminders: #41 #43 #44 ...\n");
+    db.execute("DELETE FROM reminder WHERE number>44", [])
+        .unwrap();
+    run(
+        &["pr-status", "--pr", "42", "--head-sha", HEAD],
+        b"Local PR reminders: #41 #43 #44\n",
+    );
+    db.execute("DELETE FROM reminder WHERE number>42", [])
+        .unwrap();
+    run(
+        &[
+            "pr-watch",
+            "--pr",
+            "42",
+            "--head-sha",
+            HEAD,
+            "--protected-receipt",
+        ],
+        b"Local PR reminders: #41\n",
+    );
+    run(
+        &["pr-merge-watch", "--pr", "42"],
+        b"Local PR reminders: #41\n",
+    );
+    assert_eq!(h.calls().len(), 9);
+    let remaining = reminders(&h);
+    assert_eq!(remaining.len(), 2);
+    assert_eq!(remaining[0]["pr"], 41);
+    assert_eq!(remaining[1]["repository"], "example/other");
+    let output = Command::new(env!("CARGO_BIN_EXE_chrono-pr"))
+        .args(["pr-status", "--pr", "42", "--head-sha", HEAD, "--host-root"])
+        .arg(h.root.path())
+        .stderr(fs::File::open(h.root.path().join("body.md")).unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["command_exit_code"],
+        0
+    );
+    assert_eq!(h.calls().len(), 10);
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn inline_reminders_isolate_broken_storage_and_leave_run_watch_alone() {
+    let mut run = push_run();
+    run["status"] = json!("completed");
+    run["conclusion"] = json!("success");
+    let h = Host::new(vec![api(snapshot()), run_view(&run)]);
+    fs::write(
+        h.root.path().join(".chrono-harness/pr-reminders.sqlite3"),
+        b"broken",
+    )
+    .unwrap();
+    let (code, result) = h.status();
+    assert_eq!(code, 0);
+    assert!(result["reminder_error"].is_string());
+    let (code, result) = h.run(&["run-watch", "--run", "857"]);
+    assert_eq!(code, 0);
+    assert!(result.get("reminder_error").is_none(), "{result}");
+    assert_eq!(h.calls().len(), 2);
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
 fn tracks_its_created_pr_through_a_failed_readback_until_verified_terminal() {
     let mut closed = snapshot();
     closed["data"]["repository"]["pullRequest"]["state"] = json!("CLOSED");

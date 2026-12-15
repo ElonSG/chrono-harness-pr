@@ -27,6 +27,10 @@ pub fn reminder_change(head: Option<&str>) -> (change: ReminderChange<'_>)
 pub fn opens_database(present: bool, create: bool) -> (open: bool)
     ensures open == (present || create),
 { present || create }
+
+pub fn visible_reminders(rows: usize) -> (count: usize)
+    ensures count <= rows, count <= 3, count == if rows <= 3 { rows } else { 3usize },
+{ if rows <= 3 { rows } else { 3 } }
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -90,9 +94,31 @@ fn database(root: &Path, create: bool) -> Result<Option<Connection>> {
 }
 
 #[cfg(not(verus_keep_ghost))]
-pub(crate) fn expire(root: &Path) -> Result<()> {
-    database(root, false)?;
-    Ok(())
+pub(crate) fn summary(root: &Path, repository: &str, current: Option<u64>) -> Result<String> {
+    let Some(db) = database(root, false)? else {
+        return Ok(String::new());
+    };
+    // The fourth row signals truncation without counting or loading the full list.
+    let mut query = db.prepare(
+        "SELECT number FROM reminder WHERE repository=?1 AND number IS NOT ?2
+         AND NOT reminder_expired(expires, unixepoch()) ORDER BY number LIMIT 4",
+    )?;
+    let numbers = query
+        .query_map(params![repository, current], |row| row.get::<_, u64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if numbers.is_empty() {
+        return Ok(String::new());
+    }
+    let mut hint = String::from("Local PR reminders:");
+    let count = visible_reminders(numbers.len());
+    for number in &numbers[..count] {
+        hint.push_str(&format!(" #{number}"));
+    }
+    if count < numbers.len() {
+        hint.push_str(" ...");
+    }
+    hint.push('\n');
+    Ok(hint)
 }
 
 #[cfg(not(verus_keep_ghost))]

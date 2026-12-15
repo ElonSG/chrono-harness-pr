@@ -552,9 +552,6 @@ impl Client {
             result,
             watch_head_branch: None,
         };
-        if let Err(err) = reminders::expire(&client.root) {
-            client.result["reminder_error"] = json!(err.to_string());
-        }
         client.result["repository"] = json!(client.config.repository);
         client.result["base"] = json!(client.config.base);
         Ok(client)
@@ -692,6 +689,25 @@ impl Client {
         if let Err(err) = reminders::update(&self.root, &self.config.repository, number, head) {
             self.result["reminder_error"] = json!(err.to_string());
         }
+    }
+
+    fn reminder_hint(&mut self, command: &str) -> String {
+        if !matches!(
+            command,
+            "pr-open" | "pr-status" | "pr-watch" | "pr-merge-watch"
+        ) || self.result.get("reminder_error").is_some()
+        {
+            return String::new();
+        }
+        reminders::summary(
+            &self.root,
+            &self.config.repository,
+            self.result["pr"].as_u64(),
+        )
+        .unwrap_or_else(|error| {
+            self.result["reminder_error"] = json!(error.to_string());
+            String::new()
+        })
     }
 
     fn graphql_in(
@@ -1319,6 +1335,9 @@ impl Client {
             state == "open",
             merged,
         );
+        if state == "closed" {
+            self.update_reminder(number, None);
+        }
         self.result["pr_state"] = json!(reported);
         self.result["base"] = json!(base);
         self.result["observed_head"] = json!(head);
@@ -1496,7 +1515,7 @@ pub fn run(raw: &[OsString]) -> CliOutput {
 #[cfg(not(verus_keep_ghost))]
 pub fn run_with_open_number(
     raw: &[OsString],
-    mut publish: impl FnMut(u64) -> std::io::Result<()>,
+    publish: impl FnMut(u64) -> std::io::Result<()>,
 ) -> CliOutput {
     if raw.len() == 1 && (raw[0] == "--help" || raw[0] == "-h") {
         return CliOutput {
@@ -1516,6 +1535,7 @@ pub fn run_with_open_number(
         result = json!({"schema":"chrono-run-result/v1","command":"run-watch","repository":null,"run_id":null,"run":null,
             "expected_head":null,"observed_head":null,"outcome":"unknown","error":null,"receipts":[]});
     }
+    let mut stderr = String::new();
     match Args::parse(raw) {
         Err(error) => result["error"] = json!(error),
         Ok(mut args) => {
@@ -1529,77 +1549,11 @@ pub fn run_with_open_number(
                 }
                 Err(error) => result["error"] = json!(error),
                 Ok(mut client) => {
-                    if args.protected_receipt {
-                        return client.protected_watch(&args);
-                    }
-                    if let Err(error) = client.execute(&args) {
-                        client.result["outcome"] = json!("unknown");
-                        client.result["error"] = json!(error);
-                    } else if args.watch_receipt
-                        && (matches!(
-                            client.result["outcome"].as_str(),
-                            Some("conflict" | "failed" | "pending")
-                        ) || verified_snapshot::opened_or_existing(
-                            client.result["outcome"].as_str().unwrap_or("unknown"),
-                        ))
-                    {
-                        let number = client.result["pr"].as_u64().expect("accepted PR number");
-                        if let Err(error) = publish(number) {
-                            return CliOutput {
-                                exit_code: 2,
-                                stdout: String::new(),
-                                stderr: format!("cannot publish opened PR number: {error}\n"),
-                            };
-                        }
-                        let head = client.result["expected_head"]
-                            .as_str()
-                            .expect("accepted PR head");
-                        args.values.insert("--pr".into(), number.to_string());
-                        args.values.insert("--head-sha".into(), head.into());
-                        if client.result["outcome"] == "conflict" {
-                            return protected_receipt(
-                                &args,
-                                "red",
-                                " check=mergeability state=CONFLICTING",
-                            );
-                        }
-                        let draft = args.draft || client.result["draft"] == true;
-                        if draft && client.result["outcome"] == "failed" {
-                            if let Some(row) =
-                                client.result["checks"].as_array().and_then(|checks| {
-                                    checks.iter().find(|row| {
-                                        matches!(
-                                            verified_snapshot::classify_check(
-                                                row["state"].as_str().unwrap_or("")
-                                            ),
-                                            verified_snapshot::CheckClass::Failed
-                                        )
-                                    })
-                                })
-                            {
-                                return protected_receipt(
-                                    &args,
-                                    "red",
-                                    &format!(
-                                        " check={} state={}",
-                                        row["name"].as_str().unwrap(),
-                                        row["state"].as_str().unwrap()
-                                    ),
-                                );
-                            }
-                        }
-                        if draft {
-                            return CliOutput {
-                                exit_code: 0,
-                                stdout: String::new(),
-                                stderr: String::new(),
-                            };
-                        }
-                        args.command = "pr-watch".into();
-                        args.protected_receipt = true;
-                        client.started = Instant::now();
-                        client.budget = Duration::from_secs(client.config.watch_timeout_seconds);
-                        return client.protected_watch(&args);
+                    let receipt = execute_with_receipt(&mut client, &mut args, publish);
+                    stderr = client.reminder_hint(&args.command);
+                    if let Some(mut output) = receipt {
+                        output.stderr.push_str(&stderr);
+                        return output;
                     }
                     result = client.result;
                 }
@@ -1611,8 +1565,85 @@ pub fn run_with_open_number(
     CliOutput {
         exit_code,
         stdout: format!("{}\n", serde_json::to_string(&result).unwrap()),
-        stderr: String::new(),
+        stderr,
     }
+}
+
+#[cfg(not(verus_keep_ghost))]
+fn execute_with_receipt(
+    client: &mut Client,
+    args: &mut Args,
+    mut publish: impl FnMut(u64) -> std::io::Result<()>,
+) -> Option<CliOutput> {
+    if args.protected_receipt {
+        return Some(client.protected_watch(args));
+    }
+    if let Err(error) = client.execute(args) {
+        client.result["outcome"] = json!("unknown");
+        client.result["error"] = json!(error);
+    } else if args.watch_receipt
+        && (matches!(
+            client.result["outcome"].as_str(),
+            Some("conflict" | "failed" | "pending")
+        ) || verified_snapshot::opened_or_existing(
+            client.result["outcome"].as_str().unwrap_or("unknown"),
+        ))
+    {
+        let number = client.result["pr"].as_u64().expect("accepted PR number");
+        if let Err(error) = publish(number) {
+            return Some(CliOutput {
+                exit_code: 2,
+                stdout: String::new(),
+                stderr: format!("cannot publish opened PR number: {error}\n"),
+            });
+        }
+        let head = client.result["expected_head"]
+            .as_str()
+            .expect("accepted PR head");
+        args.values.insert("--pr".into(), number.to_string());
+        args.values.insert("--head-sha".into(), head.into());
+        if client.result["outcome"] == "conflict" {
+            return Some(protected_receipt(
+                args,
+                "red",
+                " check=mergeability state=CONFLICTING",
+            ));
+        }
+        let draft = args.draft || client.result["draft"] == true;
+        if draft && client.result["outcome"] == "failed" {
+            if let Some(row) = client.result["checks"].as_array().and_then(|checks| {
+                checks.iter().find(|row| {
+                    matches!(
+                        verified_snapshot::classify_check(row["state"].as_str().unwrap_or("")),
+                        verified_snapshot::CheckClass::Failed
+                    )
+                })
+            }) {
+                return Some(protected_receipt(
+                    args,
+                    "red",
+                    &format!(
+                        " check={} state={}",
+                        row["name"].as_str().unwrap(),
+                        row["state"].as_str().unwrap()
+                    ),
+                ));
+            }
+        }
+        if draft {
+            return Some(CliOutput {
+                exit_code: 0,
+                stdout: String::new(),
+                stderr: String::new(),
+            });
+        }
+        args.command = "pr-watch".into();
+        args.protected_receipt = true;
+        client.started = Instant::now();
+        client.budget = Duration::from_secs(client.config.watch_timeout_seconds);
+        return Some(client.protected_watch(args));
+    }
+    None
 }
 
 #[cfg(not(verus_keep_ghost))]

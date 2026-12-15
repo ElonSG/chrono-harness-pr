@@ -173,13 +173,10 @@ macos-arm64 = { url = "https://github.com/chrono-harness/chrono-harness-diagnost
 
 description = "Maintain native check directories and registered reports"
 run = """
-reminder_status=0
-chrono-pr pr-reminders --host-root . >/dev/null || reminder_status=$?
 native_status=0
 chrono-host-bootstrap native-scratch maintain 86400 >&2 || native_status=$?
 chrono-harness retention --host-root . --request .chrono-harness/maintain-checks.json || exit $?
-if [ "$native_status" -ne 0 ]; then exit "$native_status"; fi
-exit "$reminder_status"
+exit "$native_status"
 """
 
 

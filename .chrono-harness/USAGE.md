@@ -28,7 +28,7 @@
 
 
 
-用 `mise exec -- chrono-pr pr-reminders` 查看本地提醒，再运行 `mise exec -- chrono-pr pr-status --pr NUMBER --head-sha SHA` 查询 GitHub。
+需要核对某个 PR 时，运行 `mise exec -- chrono-pr pr-status --pr NUMBER --head-sha SHA` 查询 GitHub。自 v0.2.1 起，PR 操作会在标准错误附带同仓其他本地待办。普通任务无需查询提醒。
 
 ## 本仓验证
 
