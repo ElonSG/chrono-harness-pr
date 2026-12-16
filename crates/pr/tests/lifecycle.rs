@@ -308,7 +308,19 @@ impl Host {
     }
     fn run_with_input(&self, args: &[&str], bytes: &[u8], keep_open: bool) -> (i32, Value) {
         use std::process::Stdio;
-        let mut child = Command::new(env!("CARGO_BIN_EXE_chrono-pr"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_chrono-pr"));
+        if self.root.path().join("git").exists() {
+            command
+                .env("PATH", self.root.path())
+                .env_remove("GITHUB_ACTIONS");
+            let event = self.root.path().join("event.json");
+            if event.exists() {
+                command
+                    .env("GITHUB_ACTIONS", "true")
+                    .env("GITHUB_EVENT_PATH", event);
+            }
+        }
+        let mut child = command
             .args(args)
             .arg("--host-root")
             .arg(self.root.path())
@@ -2800,6 +2812,154 @@ fn origin_line(branch: &str) -> String {
     format!(
         r#"<!-- chrono-ci-worktree-origin/v1 {{"branch_ref":"{branch}","branch_started_at":"2026-12-02T10:11:12Z","fork_point":"{OTHER}","source_head":"{HEAD}","run_kind":"integration","source_context_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}} -->"#
     )
+}
+
+#[cfg(not(verus_keep_ghost))]
+fn register_pr_policy(host: &Host) {
+    let root = host.root.path();
+    let harness = root.join(".chrono-harness");
+    let path = harness.join("pr.json");
+    let mut policy: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let fields = policy.as_object_mut().unwrap();
+    fields.remove("repository");
+    fields.remove("base");
+    policy["additional_required_checks_by_repository"] = json!({"EXAMPLE/Host":["chrono / collection","Host check"],"example/other":["Other check"]});
+    fs::write(harness.join("pr-policy.json"), policy.to_string()).unwrap();
+    fs::write(
+        harness.join("template-answers.yml"),
+        concat!(
+            r#"repository: "example/host""#,
+            "\n",
+            r#"dev_branch: "main""#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    fs::remove_file(path).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_chrono-pr-test-gh"), root.join("git")).unwrap();
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn fresh_open_binds_registered_policy_before_normal_open() {
+    let branch = "integration/change";
+    let line = origin_line(branch);
+    let host = Host::new(vec![
+        json!({"prefix":["config","--get"],"stdout":"git@github.com:example/host.git\n","stdin":""}),
+        json!({"prefix":["ls-remote","--symref"],"stdout":format!("ref: refs/heads/dev\tHEAD\n{OTHER}\tHEAD\n"),"stdin":""}),
+        resolve(),
+        list(json!([])),
+        json!({"prefix":["worktree-origin","--context"],"stdin":"","stdout":format!("{line}\n")}),
+        json!({"prefix":["pr","create"],"stdin":format!("{line}\n\nliteral `echo no` $(touch nope)\n中文\n"),"stdout":"https://github.com/example/host/pull/42\n"}),
+        api(snapshot()),
+    ]);
+    let root = host.root.path();
+    fs::create_dir_all(root.join(ORIGIN_CONTEXT).parent().unwrap()).unwrap();
+    fs::write(root.join(ORIGIN_CONTEXT), "{}").unwrap();
+    host.worktree_origin(env!("CARGO_BIN_EXE_chrono-pr-test-gh"), ORIGIN_CONTEXT);
+    register_pr_policy(&host);
+    let (code, result) = host.run(&open_args());
+    assert_eq!(code, 0, "{result}");
+    assert_eq!(result["outcome"], "opened");
+    assert_eq!(result["expected_head"], HEAD);
+    assert_eq!(result["pr"], 42);
+    let config: Value =
+        serde_json::from_slice(&fs::read(root.join(".chrono-harness/pr.json")).unwrap()).unwrap();
+    assert_eq!(config["repository"], "example/host");
+    assert_eq!(config["base"], "dev");
+    assert_eq!(config["worktree_origin"]["context"], ORIGIN_CONTEXT);
+    assert_eq!(
+        config["required_checks"],
+        json!(["chrono / collection", "Host check"])
+    );
+    let calls = host.calls();
+    assert_eq!(calls.len(), 7);
+    assert_eq!(
+        calls[0]["args"],
+        json!(["config", "--get", "remote.origin.url"])
+    );
+    assert_eq!(
+        calls[1]["args"],
+        json!(["ls-remote", "--symref", "origin", "HEAD"])
+    );
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn fresh_open_uses_matching_event_and_stops_at_invalid_worktree_origin() {
+    let host = Host::new(vec![
+        json!({"prefix":["config","--get"],"stdout":"https://github.com/example/host.git\n","stdin":""}),
+        resolve(),
+        list(json!([])),
+        json!({"prefix":["worktree-origin","--context"],"stdin":"","stderr":"invalid context","exit":2}),
+    ]);
+    let root = host.root.path();
+    fs::create_dir_all(root.join(ORIGIN_CONTEXT).parent().unwrap()).unwrap();
+    fs::write(root.join(ORIGIN_CONTEXT), "{}").unwrap();
+    host.worktree_origin(env!("CARGO_BIN_EXE_chrono-pr-test-gh"), ORIGIN_CONTEXT);
+    register_pr_policy(&host);
+    fs::write(
+        root.join("event.json"),
+        r#"{"repository":{"full_name":"Example/Host","default_branch":"dev"}}"#,
+    )
+    .unwrap();
+
+    let (code, result) = host.run(&open_args());
+    assert_eq!(code, 2, "{result}");
+    assert_eq!(result["base"], "dev");
+    assert_eq!(
+        result["error"],
+        "worktree origin process exited 2; see original receipt"
+    );
+    assert_eq!(result["receipts"][2]["exit_code"], 2);
+    assert_eq!(host.calls().len(), 4);
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn fresh_open_stops_when_origin_does_not_advertise_a_base() {
+    let host = Host::new(vec![
+        json!({"prefix":["config","--get"],"stdout":"https://github.com/example/host.git\n"}),
+        json!({"prefix":["ls-remote","--symref"],"stdout":format!("{OTHER}\tHEAD\n")}),
+    ]);
+    register_pr_policy(&host);
+    fs::write(
+        host.root.path().join("event.json"),
+        r#"{"repository":{"full_name":"example/other","default_branch":"dev"}}"#,
+    )
+    .unwrap();
+    let (code, result) = host.run(&open_args());
+    assert_eq!(code, 2);
+    assert_eq!(
+        result["error"],
+        "origin does not advertise a valid default branch"
+    );
+    assert!(!host.root.path().join(".chrono-harness/pr.json").exists());
+    assert_eq!(host.calls().len(), 2);
+}
+
+#[test]
+#[cfg(not(verus_keep_ghost))]
+fn open_preserves_an_explicit_or_invalid_config() {
+    let host = Host::new(vec![]);
+    register_pr_policy(&host);
+    let root = host.root.path();
+    let default = root.join(".chrono-harness/pr.json");
+    let mut args = open_args();
+    args.extend(["--config", ".chrono-harness/pr.json"]);
+    assert_eq!(host.run(&args).0, 2);
+    assert!(!default.exists());
+    assert!(host.calls().is_empty());
+
+    fs::write(&default, b"{broken").unwrap();
+    assert_eq!(host.run(&open_args()).0, 2);
+    assert_eq!(fs::read(&default).unwrap(), b"{broken");
+    fs::remove_file(&default).unwrap();
+
+    std::os::unix::fs::symlink("absent", &default).unwrap();
+    assert_eq!(host.run(&open_args()).0, 2);
+    assert_eq!(fs::read_link(&default).unwrap().to_str(), Some("absent"));
+    assert!(host.calls().is_empty());
 }
 
 #[test]

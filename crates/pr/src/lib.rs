@@ -73,13 +73,7 @@ struct WorktreeOriginConfig {
 #[cfg(not(verus_keep_ghost))]
 impl Config {
     fn validate(&self) -> Result<(), String> {
-        let valid_repository = self
-            .repository
-            .split_once('/')
-            .is_some_and(|(owner, name)| {
-                repository_part(owner) && (name == ".github" || repository_part(name))
-            });
-        if self.schema != "chrono-pr-config/v3" || !valid_repository {
+        if self.schema != "chrono-pr-config/v3" || !valid_repository(&self.repository) {
             return Err("invalid config schema or owner/repository".into());
         }
         if !branch(&self.base)
@@ -342,6 +336,13 @@ impl Args {
 }
 
 #[cfg(not(verus_keep_ghost))]
+fn valid_repository(value: &str) -> bool {
+    value.split_once('/').is_some_and(|(owner, name)| {
+        repository_part(owner) && (name == ".github" || repository_part(name))
+    })
+}
+
+#[cfg(not(verus_keep_ghost))]
 fn repository_part(part: &str) -> bool {
     part.as_bytes()
         .first()
@@ -438,6 +439,188 @@ fn worktree_origin_line<'a>(bytes: &'a [u8], branch: &str) -> Result<&'a str, St
 }
 
 #[cfg(not(verus_keep_ghost))]
+const PR_CONFIG_LIMIT: usize = 1048576;
+
+#[cfg(not(verus_keep_ghost))]
+fn checked_host_path(path: &Path) -> Result<(), String> {
+    if fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))? != path {
+        return Err(format!("{} must not contain symlinks", path.display()));
+    }
+    Ok(())
+}
+
+#[cfg(not(verus_keep_ghost))]
+fn origin_repository(url: &str) -> Option<&str> {
+    let (host, path) = match url.split_once("://") {
+        Some(("https" | "http" | "ssh" | "git", rest)) => {
+            let (authority, path) = rest.split_once('/')?;
+            let host = authority.rsplit('@').next()?.split(':').next()?;
+            (host, path)
+        }
+        None => {
+            let (authority, path) = url.split_once(':')?;
+            (authority.rsplit('@').next()?, path)
+        }
+        _ => return None,
+    };
+    let path = path.trim_end_matches('/');
+    let repository = path.strip_suffix(".git").unwrap_or(path);
+    (host.eq_ignore_ascii_case("github.com") && valid_repository(repository)).then_some(repository)
+}
+
+#[cfg(not(verus_keep_ghost))]
+fn event_base(repository: &str) -> Result<Option<String>, String> {
+    if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true") {
+        return Ok(None);
+    }
+    let Some(path) = std::env::var_os("GITHUB_EVENT_PATH") else {
+        return Ok(None);
+    };
+    let event: Value =
+        serde_json::from_slice(&read_bounded(Path::new(&path), 16 * PR_CONFIG_LIMIT)?)
+            .map_err(|e| format!("GitHub event: {e}"))?;
+    let identity = &event["repository"];
+    Ok(identity["full_name"]
+        .as_str()
+        .filter(|name| name.eq_ignore_ascii_case(repository))
+        .and_then(|_| identity["default_branch"].as_str())
+        .filter(|name| branch(name))
+        .map(str::to_owned))
+}
+
+#[cfg(not(verus_keep_ghost))]
+fn initialize_pr_config(root: &Path, path: &Path) -> Result<(), String> {
+    use std::io::{ErrorKind, Write};
+
+    let directory = path.parent().expect("default config has a parent");
+    checked_host_path(directory)?;
+    let policy_path = directory.join("pr-policy.json");
+    checked_host_path(&policy_path)?;
+    let mut policy: serde_json::Map<String, Value> =
+        serde_json::from_slice(&read_bounded(&policy_path, PR_CONFIG_LIMIT)?)
+            .map_err(|e| format!("{}: {e}", policy_path.display()))?;
+    if policy.contains_key("repository") || policy.contains_key("base") {
+        return Err("pr-policy.json must leave repository and base to the origin binding".into());
+    }
+
+    let mut env: BTreeMap<String, String> = [
+        "PATH",
+        "HOME",
+        "SSH_AUTH_SOCK",
+        "XDG_CONFIG_HOME",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "NO_PROXY",
+    ]
+    .into_iter()
+    .filter_map(|key| std::env::var(key).ok().map(|value| (key.into(), value)))
+    .collect();
+    env.insert("GIT_TERMINAL_PROMPT".into(), "0".into());
+    let git = which::which_in("git", env.get("PATH"), root)
+        .map_err(|e| format!("cannot resolve git: {e}"))?;
+    let timeout = policy["api_timeout_seconds"]
+        .as_u64()
+        .filter(|seconds| (1..=3600).contains(seconds))
+        .ok_or("invalid pr-policy.json API timeout")?;
+    let query = |args: &[&str]| -> Result<String, String> {
+        let argv = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+        let process = gh_process::run(
+            root,
+            &git,
+            &argv,
+            &env,
+            &[],
+            Duration::from_secs(timeout),
+            PR_CONFIG_LIMIT,
+        )
+        .map_err(|e| format!("git {}: {e}", args.join(" ")))?;
+        let operation = args.join(" ");
+        if let Some(failure) = process.failure {
+            return Err(format!("git {operation}: {failure}"));
+        }
+        if process.exit_code != Some(0) || process.signal.is_some() {
+            // Git diagnostics and an origin URL may contain credentials.
+            return Err(format!(
+                "git {operation} failed (exit {:?}, signal {:?})",
+                process.exit_code, process.signal
+            ));
+        }
+        String::from_utf8(process.stdout)
+            .map_err(|_| format!("git {operation}: output is not UTF-8"))
+    };
+    let url = query(&["config", "--get", "remote.origin.url"])?;
+    let repository =
+        origin_repository(url.trim()).ok_or("origin must identify a GitHub owner/repository")?;
+    let base = match event_base(repository)? {
+        Some(base) => base,
+        None => {
+            let refs = query(&["ls-remote", "--symref", "origin", "HEAD"])?;
+            let mut targets = refs.lines().filter_map(|line| {
+                line.strip_prefix("ref: refs/heads/")?
+                    .strip_suffix("\tHEAD")
+            });
+            let target = targets
+                .next()
+                .filter(|name| branch(name))
+                .ok_or("origin does not advertise a valid default branch")?;
+            if targets.next().is_some() {
+                return Err("origin advertises more than one default branch".into());
+            }
+            target.to_owned()
+        }
+    };
+
+    if let Some(scoped) = policy.remove("additional_required_checks_by_repository") {
+        let scoped: BTreeMap<String, Vec<String>> =
+            serde_json::from_value(scoped).map_err(|e| format!("pr-policy.json: {e}"))?;
+        let required = policy
+            .get_mut("required_checks")
+            .and_then(Value::as_array_mut)
+            .ok_or("pr-policy.json: expected a required_checks array")?;
+        let mut repositories = std::collections::BTreeSet::new();
+        for (name, checks) in scoped {
+            if !valid_repository(&name) || !repositories.insert(name.to_ascii_lowercase()) {
+                return Err(format!(
+                    "pr-policy.json: invalid or duplicate repository {name}"
+                ));
+            }
+            for check in checks {
+                if check.trim().is_empty() || check.chars().any(char::is_control) {
+                    return Err(format!("pr-policy.json: invalid check for {name}"));
+                }
+                if name.eq_ignore_ascii_case(repository)
+                    && !required.iter().any(|existing| existing == &check)
+                {
+                    required.push(Value::String(check));
+                }
+            }
+        }
+    }
+
+    policy.insert("repository".into(), json!(repository));
+    policy.insert("base".into(), json!(base));
+    let mut bytes = serde_json::to_vec(&policy).map_err(|e| e.to_string())?;
+    bytes.push(b'\n');
+    if bytes.len() > PR_CONFIG_LIMIT {
+        return Err("generated PR config exceeds byte limit".into());
+    }
+    serde_json::from_slice::<Config>(&bytes)
+        .map_err(|e| format!("pr-policy.json: {e}"))?
+        .validate()?;
+    let publish_error = |e| format!("{}: {e}", path.display());
+    let mut temp = tempfile::NamedTempFile::new_in(directory).map_err(publish_error)?;
+    temp.write_all(&bytes).map_err(publish_error)?;
+    match temp.persist_noclobber(path) {
+        Ok(_) => Ok(()),
+        // The ordinary read path validates a concurrent writer's file.
+        Err(e) if e.error.kind() == ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(publish_error(e.error)),
+    }
+}
+
+#[cfg(not(verus_keep_ghost))]
 struct Client {
     root: PathBuf,
     config: Config,
@@ -472,10 +655,14 @@ impl Client {
             return Err("config must be relative to the host".into());
         }
         let path = root.join(config_path);
-        if fs::canonicalize(&path).map_err(|e| e.to_string())? != path {
-            return Err("config path must not contain symlinks".into());
+        if args.command == "pr-open"
+            && !args.values.contains_key("--config")
+            && fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            initialize_pr_config(&root, &path)?;
         }
-        let config_bytes = read_bounded(&path, 1048576)?;
+        checked_host_path(&path)?;
+        let config_bytes = read_bounded(&path, PR_CONFIG_LIMIT)?;
         let mut config: Config =
             serde_json::from_slice(&config_bytes).map_err(|e| e.to_string())?;
         if matches!(
