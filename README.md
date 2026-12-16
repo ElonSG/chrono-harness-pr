@@ -10,6 +10,8 @@
 
 在工作树的 `.chrono-harness/pr.json` 填写仓库、目标分支、分支要求的检查名及调用上限。也可通过 `--host-root` 指定工作树，或通过 `--config` 指定其下的配置文件。
 
+已登记 `.chrono-harness/pr-policy.json` 的宿主可以忽略本地 `.chrono-harness/pr.json`。首次 `pr-open` 在缺少默认配置时读取策略，从 Git 的 `origin` 绑定 GitHub 仓库，从匹配的 Actions 事件或远端 HEAD 绑定默认目标分支。生成的配置保留通用及同仓检查和工作树来源设置，并继续执行正常的建单与回读。显式 `--config` 或已有的默认配置仍由原读取路径验证。
+
 ```json
 {
   "schema": "chrono-pr-config/v3",
